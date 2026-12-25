@@ -137,3 +137,10 @@ test("Weather configuration requires owned grill, rounds and binds only verified
     assert.deepEqual(off,{enabled:false});
     assert.deepEqual(queries.at(-1).args,[owner,"fixture-grill"]);
 });
+
+test("Keep Warm pauses forecast and changed Super Smoke resets the heating fit",()=>{
+    const warm=[...exact.slice(0,-1),sample(60,model(60),{reported_settings:{keep_warm:true,super_smoke:false}})];
+    assert.match(forecastCook(warm,start+hour)[0].status,/Keep Warm/);
+    const smoke=[...exact.slice(0,-1).map(s=>({...s,reported_settings:{keep_warm:false,super_smoke:false}})),sample(60,model(60),{reported_settings:{keep_warm:false,super_smoke:true}})];
+    assert.match(forecastCook(smoke,start+hour)[0].status,/Need three/);
+});

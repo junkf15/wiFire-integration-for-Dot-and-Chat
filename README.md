@@ -3,13 +3,13 @@ Canonical development repository for a private ChatGPT MCP adapter ported from [
 
 ## Current status
 
-Version 0.1 is read-only: the adapter is deployed privately and its MCP discovery and connection-status call work, but authenticated real MQTT snapshots have been recorded and the owner confirmed the first readings in the native app; repeated hardware acceptance is pending. Temperature control, Super Smoke, Keep Warm and automated cook management are planned and **not implemented or enabled**. The private deployment is intentionally separate from this public source repository.
+The adapter is deployed privately, with real MQTT readings confirmed in the native app. The supervised-control feature provides source-informed temperature, Super Smoke and Keep Warm proposals, **disabled by default and not yet physically verified**. Actual writes require a separately enabled trial and an exact onsite owner-approved single-use proposal. Automated cook management is not implemented. The private deployment is intentionally separate from this public source repository.
 
 ## Design
 - Auth: upstream Cognito USER_PASSWORD_AUTH; connection setup by the owner in a private site. Never send a password to ChatGPT or write it to source. Password only used to authenticate and discarded. Store refresh/ID tokens as AES-GCM ciphertext with owner identity as associated data; encryption key in a native runtime secret. Re-authentication required if challenge or refresh fails. No account-wide information or signed MQTT URL returned as tool results. Do not deploy any open/public audience.
-- MQTT: obtains short-lived signed URL from the upstream WiFIRE API; validates exact AWS regional IoT hostname and TLS; subscribes to only the account's requested grill. Does not send commands. In particular, upstream command 90 is intentionally omitted initially; if passive telemetry is unsupported, report timeout. MQTT retained frames never treated as current.
+- MQTT: obtains short-lived signed URL from the upstream WiFIRE API; validates exact AWS regional IoT hostname and TLS; subscribes to only the account's requested grill. Passive telemetry does not send commands. In particular, upstream command 90 is intentionally omitted; if passive telemetry is unsupported, report timeout. MQTT retained frames never treated as current.
 - Logs: D1 SQLite, scoped by Sites authenticated owner, temperature samples only. A live read records one sample; this is not continuous or retrospective logging. Schedule sampling only after actual read verification and keep Traeger alerts active.
-- MCP: list_grills, get_live_snapshot, get_cook_history, get_cook_analysis, configure_weather_capture, open_cook_dashboard, connection_status. No ignition, shutdown, setpoint, probe-target or other device control methods.
+- MCP: list_grills, get_live_snapshot, get_cook_history, get_cook_analysis, configure_weather_capture, open_cook_dashboard, connection_status, get_grill_adjustment, prepare_grill_adjustment, apply_grill_adjustment, revoke_grill_adjustment. No ignition, shutdown, probe-target, generic command or autonomous device control. Single-use supervised temperature/switch proposals are separate tools; apply is disabled by default.
 - To develop: Node 20+; run `node --test tests/worker.test.mjs`, `bash scripts/build.sh`, `node scripts/validate-artifact.mjs`. Deploy only on an owner-private host using the supported Sites workflow, D1 binding DB, ordered SQL migration, and secret AUTH_ENCRYPTION_KEY (32 random bytes base64, do not commit). Change the project ID when creating your own Site. With external hosting, replace the Sites identity trust boundary with equivalent authenticated gateway.
 - For a live acceptance test: user securely signs in through private connection UI; verify one account-owned grill matches actual app; compare measured temperatures and timestamp with the app; verify offline/disconnected states, unit conversion, good and bad auth, reconnect and at least three consecutive fresh readings. Note actual latency. Only then schedule log collection.
 - Control roadmap (not implemented): supervised per-cook authorization with a fixed maximum duration, target time, device/food-safe bounds, independent probe confirmation, freshness and plausibility rules, ramp rate and dwell limits, local user override/physical supervision, read-back verification and complete audit log. Never remotely ignite or rely on assistant as emergency/safety system. Loss of connectivity or probe readings must suspend control, not enforce blind writes. Hardware fault/shutdown/overshoot and food-temperature safety require independent local alarms.
@@ -31,7 +31,7 @@ npm run build
 npm run validate
 ```
 
-JavaScript uses ESLint's recommended rules, including the script embedded in the UI. JSON and workflow YAML are parsed; shell scripts receive Bash syntax checks and the SQLite migration is actually executed against an in-memory DB with synthetic owners. Grep rules reject obvious hard-coded secret patterns, private deployment identifiers, insecure TLS configuration, and device-command endpoints in the current read-only production adapter. Negative fixture tests verify the grep rules fail as expected. These checks are guardrails, not a comprehensive security audit or evidence of live device interoperability. A separate real-device acceptance test is still required before enabling physical control.
+JavaScript uses ESLint's recommended rules, including the script embedded in the UI. JSON and workflow YAML are parsed; shell scripts receive Bash syntax checks and the SQLite migration is actually executed against an in-memory DB with synthetic owners. Grep rules reject obvious hard-coded secret patterns, private deployment identifiers, insecure TLS configuration, and generic command endpoints outside the one strictly allowlisted transport module. Negative fixture tests verify the grep rules fail as expected. These checks are guardrails, not a comprehensive security audit or evidence of live device interoperability. A separate real-device acceptance test is still required before enabling physical control.
 
 ## Documentation index
 
@@ -45,13 +45,13 @@ JavaScript uses ESLint's recommended rules, including the script embedded in the
 | [Security](docs/SECURITY.md) | Identity, authentication, token storage, threat model and failure boundaries |
 | [Deployment](docs/DEPLOYMENT.md) | Local build, private hosted configuration and safe contribution workflow |
 | [Testing](docs/TESTING.md) | CI jobs, fixture coverage and separate live-device acceptance checklist |
+| [Supervised controls](docs/SUPERVISED_CONTROLS.md) | Exact proposal, owner approval, trial gates and acceptance |
 | [Control roadmap](docs/CONTROL_ROADMAP.md) | Future supervised control requirements and explicit current limits |
 | [Editor guide](docs/EDITOR_GUIDE.md) | Human-readable comments, style and Notepad++ syntax highlighting |
 
 See [AGENTS.md](AGENTS.md) for repository-specific instructions. The canonical
 published discovery schema is returned by tools/list; keep the machine-readable
-contract synchronized with it. The current adapter exposes no grill control
-functions, and future planned operations are not part of the MCP contract.
+contract synchronized with it. The adapter exposes only gated one-shot supervised trial operations, disabled by default. No autonomous control operations are part of the MCP contract.
 
 ## Connected browser dashboard
 
@@ -103,5 +103,14 @@ difference model, with an explicit sensitivity range and stale/stall guards.
 Optional owner-enabled outside weather adds approximate modeled temperature
 and humidity to subsequent captured samples. The forecast is time to the probe
 target, not verified doneness; read [cook analytics](docs/COOK_ANALYTICS.md).
-No device setting is changed. Weather and forecast feature hardware/host
+Chart and forecast change no device setting. Weather and forecast feature hardware/host
 acceptance is pending; the chart and model have been tested using fixtures.
+
+### Supervised control preview
+
+Both dashboards show reported Super Smoke and Keep Warm flags as On, Off or
+Unknown. The private dashboard can prepare, authorize and apply one exact
+temperature or switch proposal only after a separately approved live trial
+is enabled. The in-chat resource allows preparation/status, not approval.
+The owner retains native control, and every real write requires advancing
+device telemetry and later readback. See [supervised controls](docs/SUPERVISED_CONTROLS.md).

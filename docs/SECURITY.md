@@ -3,7 +3,7 @@
 ## Scope and threat model
 
 The application handles a user's Traeger account session and records private grill
-telemetry. It is **owner-private**, read-only to the physical grill, and not a
+telemetry. It is **owner-private**, read-only to the physical grill by default, and not a
 safety-certified monitoring or cooking-control system. The source code can be
 public. The deployed Site, token encryption key, personal account data and
 telemetry must remain private.
@@ -107,3 +107,5 @@ weather fields to a fixed HTTPS endpoint (no redirects, 3.5-second timeout).
 Disabling removes that preference; historical samples retain only modeled
 weather values and timestamps, not coordinates. No grill commands, tokens or
 account metadata are sent to the weather service. Forecast output is advisory.
+
+Supervised trial writes require the separately enabled runtime flag, exact immutable browser-approved proposal, fresh advancing device clock, atomic single-use claim, bounds and independent readback. No arbitrary control or automatic retries. See [supervised controls](SUPERVISED_CONTROLS.md).

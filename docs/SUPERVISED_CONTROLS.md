@@ -1,0 +1,118 @@
+# Supervised temperature, Super Smoke and Keep Warm trials
+
+**Status: implemented as an experimental, disabled-by-default one-shot
+workflow; no real-device write is verified.** The ordinary live-reading and
+forecast integration remains usable regardless of trial enablement. No
+remote ignition, shutdown, generic command string, cooking program,
+unattended control or safety monitoring is exposed.
+
+## Manufacturer constraints and transport evidence
+
+Traeger's [WiFIRE controller functions](https://support.traeger.com/hc/en-us/articles/4407213234843-WiFIRE-Controller-Functions)
+describe 5°F setpoint increments and Keep Warm as a cook pause/holding mode,
+normally 165°F and 180°F on some newer models. Turning Keep Warm off can resume
+a previous cooking setpoint; confirm that setting independently. Do not treat
+a chamber setting as verified food safety or use Keep Warm to cook raw food.
+[Super Smoke](https://support.traeger.com/hc/en-us/articles/4407213220507-Super-Smoke)
+works only on supported grills, within 165–225°F or 185–225°F on Woodridge;
+the supervised trial uses the conservative common 185–225°F band for activation.
+See [Grill Fires](https://support.traeger.com/hc/en-us/articles/4407213071387-Grill-Fires).
+Keep native safety alerts and physical supervision active.
+
+The source-informed API mapping is from the MIT upstream
+[Traeger-WiFire](https://github.com/johnvoipguy/Traeger-WiFire/tree/8971c5b21864b4aca9b27d2f1c50c8fc01a161c4)
+(`traeger.py`, `climate.py`, `switch.py`). Code isolates the fixed write endpoint
+in `worker/control-transport.js` with an exact typed operation allowlist. The
+vendor API is unofficial and may change. Mock transport tests confirm request
+shape and both switch directions; they do not establish physical device support.
+Keep all auth credentials and owner-specific IDs out of public source.
+
+## Owner workflow and explicit gates
+
+1. Connect account and verify actual readings in native app. The displayed
+   Super Smoke and Keep Warm indicators are reported On/Off/Unknown from
+   the timestamped observation; they are not optimistically toggled.
+2. Runtime feature flag `WIFIRE_SUPERVISED_CONTROL=enabled` must **separately**
+   be specifically authorized for a supervised real-hardware trial; absent,
+   false or any other value refuses all writes. Merge/deployment approval is
+   not approval to enable the trial. Existing live monitoring continues.
+3. Select the account-owned grill and confirmed connected probe channel.
+   Choose exactly one adjustment: temperature (Fahrenheit, 5°F increments),
+   Super Smoke or Keep Warm (explicit on/off). For Keep Warm off confirm the
+   expected native resume setpoint. Choose **Prepare exact adjustment**.
+   This obtains fresh passive telemetry and creates a five-minute proposal;
+   no physical command is sent. Prepare replaces any unconsumed prior
+   proposal for that grill. If the state already matches, nothing is posted.
+4. Verify the exact displayed proposal, native controller/app state, model
+   feature support, grill/probe condition and alerts. Stay physically onsite.
+   For Keep Warm, food must be fully cooked or removed and holding/resume
+   conditions must be safe. Check the three confirmation boxes and click
+   **Authorize this exact proposal**. Only the authenticated same-origin
+   browser route can approve. MCP agents may prepare/status/revoke, never
+   approve themselves. Authorization is for one proposal, not a cook or
+   standing grant.
+5. Click **Apply authorized adjustment** or explicitly direct the agent to
+   apply the exact approved proposal. An atomic single-use claim enforces
+   expiry, concurrent action exclusion and two-minute minimum dwell. It
+   acquires a second fresh state *before* sending one request, refusing if
+   native settings changed or state/clock/limits are not trustworthy.
+6. Wait for independent passive read-back. Verified means the setting/flag
+   matched in a later device timestamp; it is not continuous verification
+   of physical temperature, safety or future behavior. Compare the native
+   application/controller. If no matching read-back or network timeout,
+   outcome is **uncertain**: no automatic retry. All further proposals
+   blocked until owner checks native state onsite and acknowledges.
+7. Revoke an unconsumed approval using the dashboard or tool. Once claimed,
+   revocation cannot reverse a command already being processed. Native
+   controller remains authoritative; use it to correct a setting or perform
+   appropriate native shutdown. Disconnect cancels unconsumed proposals.
+
+## Trial envelope
+
+- Manual Cook only; not starting, preheating, custom cooking, cooling or
+  offline. Current source unit must be Fahrenheit. Require trustworthy
+  epoch device clock near receipt, advancing between preparation/preflight
+  and readback, explicit vendor model limits and known switch flags.
+- Connected selected probe must report plausibly; connected chamber and
+  setpoint must be available. Reject recognized positive fault indications,
+  substantial chamber/setpoint discrepancy or known pellet level ≤15%.
+  Absence of mapped fault indication is not proof that no faults exist.
+- Setpoint trial envelope 165–350°F inside model-reported limits; direct
+  temperature change ≤25°F per adjustment, Keep Warm off. No raising above
+  or lowering below trial envelope. If Super Smoke is on, stay within
+  185–225°F until explicitly disabled.
+- Super Smoke may be enabled only in the conservative 185–225°F band with
+  Keep Warm off and native model support independently confirmed.
+- Keep Warm and Super Smoke cannot be intentionally combined. When resuming
+  from Keep Warm, the requested native resume temperature must match known
+  reported previous setpoint or a preceding verified enable proposal's
+  baseline, and fall within the trial/model bounds. Otherwise use native
+  controller, not the experimental adapter.
+- No actual grill write if source time/model metadata are absent; that is
+  a deliberate safety refusal. An HTTP 2xx is merely acknowledgement.
+- While Keep Warm is on, estimated cook completion is suppressed. A
+  change in reported Super Smoke state resets the recent heating fit.
+
+## Audit and acceptance
+
+The additive migration `0002_control_plans.sql` creates owner/grill-scoped
+single-action proposals, immutable requested operation/baseline, expiration,
+status, attempt time and sanitized outcome. Active states are unique per
+owner/grill; atomically claim before post. No token or command string stored.
+Possible states: pending, approved, executing, verified, rejected (no post),
+uncertain (possibly sent), cancelled, acknowledged. Expired pending/approved
+plans are presented as expired and cannot execute. Historical data stays intact.
+
+Unit tests use synthetic time, SQLite, injected readback and mock transport.
+Test all directions and negative cases, concurrent requests, stale clock,
+missing probe/limits, unauthorized access, expiry, revoked approval, native
+override, minimum dwell, uncertain response and no retries. Browser fixture
+tests assert indicators and same-origin control route. Live trial must be
+separate from cooking a meal: operator onsite, native control manually
+preheats, selects validated state and approves a small 5°F setpoint change;
+compare readback and native controller. Then, only at manufacturer-permitted
+temperatures and with no raw food relying on holding mode, explicitly
+exercise each supported setting on/off in separate proposals. If any check
+fails, disarm and use native controls. Leave runtime disabled after the
+trial pending acceptance. Never test by changing an active meal without
+specific owner authorization.

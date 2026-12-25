@@ -98,13 +98,17 @@ test("documented MCP tool names, arguments and annotations exactly match discove
 test("every tool has a valid illustrative input and output, with no invented controls", () => {
     const names = contract.tools.map((tool) => tool.name);
     assert.deepEqual(names.sort(), [
+        "apply_grill_adjustment",
         "configure_weather_capture",
         "connection_status",
         "get_cook_analysis",
         "get_cook_history",
+        "get_grill_adjustment",
         "get_live_snapshot",
         "list_grills",
         "open_cook_dashboard",
+        "prepare_grill_adjustment",
+        "revoke_grill_adjustment",
     ]);
     for (const tool of contract.tools) {
         assert.ok(tool.sideEffects);

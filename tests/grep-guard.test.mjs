@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 const root = resolve(".");
 const guard = join(root, "scripts/check-source.sh");
 const source = readFileSync(join(root, "worker/index.js"), "utf8");
+const transport = readFileSync(join(root, "worker/control-transport.js"), "utf8");
 const widget = readFileSync(join(root, "worker/chat-widget.js"), "utf8");
 const manifest = readFileSync(join(root, ".openai/hosting.json"), "utf8");
 /**
@@ -27,6 +28,7 @@ function runFixture(extra, manifestText = manifest) {
         mkdirSync(join(dir, ".openai"));
         writeFileSync(join(dir, "worker/index.js"), source + "\n" + extra);
         writeFileSync(join(dir, "worker/chat-widget.js"), widget);
+        writeFileSync(join(dir, "worker/control-transport.js"), transport);
         writeFileSync(join(dir, ".openai/hosting.json"), manifestText);
         return spawnSync("bash", [guard, dir], { encoding: "utf8" });
     } finally {
@@ -34,7 +36,7 @@ function runFixture(extra, manifestText = manifest) {
     }
 }
 // Purpose: Run the real grep script against a temporary copy of clean production sources; expect success.
-test("grep gates accept current read-only source", () => {
+test("grep gates accept only the narrow supervised transport", () => {
     assert.equal(runFixture("").status, 0);
 });
 // Purpose: For each injected fixture, expect the guard to fail and never echo the actual suspicious line.

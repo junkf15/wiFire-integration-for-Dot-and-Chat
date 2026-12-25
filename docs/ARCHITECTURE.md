@@ -2,7 +2,7 @@
 
 ## Design status
 
-Version 0.1 is a private, stateless, device-read-only MCP adapter. The upstream
+The passive telemetry path is a private, stateless, device-read-only MCP adapter. The upstream
 Home Assistant project is the reference for authentication, telemetry topic and
 sensor mapping; this implementation ports the relevant pieces to JavaScript for
 a Cloudflare Worker hosted with ChatGPT Sites. It is not a complete port of the
@@ -35,8 +35,7 @@ Worker ──► Traeger account inventory (GET)
                             get_cook_history (owner/grill filtered)
 ```
 
-No code path sends a change to grill settings. The upstream project's control
-path was deliberately excluded from the first release.
+The passive telemetry path sends no change to grill settings. A separate gated supervised trial module and fixed typed transport handle only exact onsite-approved actions, with runtime enablement off by default. No raw command, ignition, shutdown or autonomous control.
 
 ## Directory map
 
@@ -158,3 +157,5 @@ tool computes the same model on the server. Optional D1 weather settings are
 owner/grill scoped; `worker/weather.js` only requests Open-Meteo current model
 conditions via fixed host and rounded coordinates. Failure does not block
 a connected sample. See [cook analytics](COOK_ANALYTICS.md).
+
+Supervised trial proposals and a dedicated fixed control transport are isolated from passive telemetry. Approval and audit state is owner/grill-scoped in migration 0002. See [supervised controls](SUPERVISED_CONTROLS.md).

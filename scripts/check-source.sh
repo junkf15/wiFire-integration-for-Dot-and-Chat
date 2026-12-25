@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Targeted grep gates for this read-only release. Not a general-purpose secret scanner.
+# Targeted grep gates for supervised one-shot adjustment release. Not a general-purpose secret scanner.
 # Input: optional fixture root, otherwise repo root. Output: pass/fail labels and exit code.
 # Does not echo matched strings; this minimizes exposure of possible credentials.
 set -euo pipefail
@@ -24,7 +24,14 @@ reject_matches() {
   esac
 }
 
-reject_matches "No device-command endpoint or control method" '(/commands([/"?]|$)|send_command|shutdown_grill|set_temperature|set_probe_temperature|remote_ignit)' worker/*.js
+# Exactly one typed transport module may contain the upstream write endpoint.
+# Every other production source must reject generic or dangerous methods.
+mapfile -t nontransport < <(find worker -maxdepth 1 -name '*.js' ! -name control-transport.js | sort)
+reject_matches "No unapproved command endpoint or generic method" '(/commands([/"?]|$)|send_command|shutdown_grill|set_temperature|set_probe_temperature|remote_ignit)' "${nontransport[@]}"
+reject_matches "No ignition, shutdown or generic raw command method" '(send_command|shutdown_grill|set_probe_temperature|remote_ignit|return[[:space:]]+"(10|17|90)"|command[[:space:]]*:[[:space:]]*(args|body)\.)' worker/*.js
+test -s worker/control-transport.js
+test "$(grep -Fc '/commands' worker/control-transport.js)" = 1
+grep -Fq 'encodeAdjustment(kind, value)' worker/control-transport.js
 reject_matches "No TLS verification bypass" 'rejectUnauthorized[[:space:]]*:[[:space:]]*false|CERT_NONE|check_hostname[[:space:]]*=[[:space:]]*False|NODE_TLS_REJECT_UNAUTHORIZED' worker/*.js
 reject_matches "No fixed private deployment identifier" 'appgprj_[a-zA-Z0-9]+|[a-zA-Z0-9-]+\.[a-zA-Z0-9-]+\.chatgpt\.site' worker/*.js .openai/hosting.json
 reject_matches "No hard-coded key, raw JWT, or password literal" "-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----|AKIA[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}|AUTH_ENCRYPTION_KEY[[:space:]]*[:=][[:space:]]*['\"][A-Za-z0-9+/]{40,}|PASSWORD[[:space:]]*:[[:space:]]*['\"][^'\"]{4,}" worker/*.js .openai/hosting.json

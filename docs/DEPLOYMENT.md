@@ -83,3 +83,12 @@ connection, history and live telemetry still work after deployment. Verify
 optional weather capture with owner-approved coarse coordinates; weather provider
 failure must not interrupt the grill log. Test one recent and one historical
 window in the chart and confirm ETA is shown only for eligible active probes.
+
+## Supervised trial release
+
+Deploy additive migration 0002 unchanged and preserve 0000/0001, existing
+encrypted tokens, history and owner-only audience. Leave
+`WIFIRE_SUPERVISED_CONTROL` unset/disabled; changing it to enabled is a
+separate specific real-hardware trial decision, never implied by source merge.
+Verify passive live readings and indicators first. No commands in a deployment
+smoke test. See [supervised controls](SUPERVISED_CONTROLS.md).

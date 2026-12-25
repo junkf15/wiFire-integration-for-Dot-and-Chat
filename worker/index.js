@@ -1,13 +1,14 @@
 /**
- * WiFIRE Cook Monitor: read-only adapter derived from
+ * WiFIRE Cook Monitor: monitor with disabled-by-default supervised trials derived from
  * johnvoipguy/Traeger-WiFire @8971c5b21864b4aca9b27d2f1c50c8fc01a161c4.
  * Copyright (c) 2025 John Watkins @johnvoipguy; MIT license in LICENSE.
  * The upstream auth, subscribed MQTT topic and sensor fields were adapted
- * from custom_components/traeger/traeger.py and sensor.py. No commands are exposed.
+ * from custom_components/traeger/traeger.py and sensor.py. Only strictly gated supervised adjustment proposals are exposed.
  */
 import { WIDGET_URI, WIDGET_META, WIDGET_HTML } from "./chat-widget.js";
 import { ANALYTICS_SCRIPT, cookWindows, forecastCook, summarizeCook } from "./cook-analytics.js";
 import { coarseLocation, weatherForSample } from "./weather.js";
+import { controlObservation, controlAction, ControlRefusal } from "./supervised-control.js";
 
 // ---------------------------------------------------------------------------
 // 1. SERVICE CONSTANTS, RESPONSE HELPERS AND SENSOR PRIMITIVES
@@ -700,6 +701,7 @@ function normalizeState(state, grill, ts = nowISO()) {
                 : null,
         probes,
         reported_settings,
+        control_observation: connected ? controlObservation(state,ts) : null,
     };
 }
 /**
@@ -712,7 +714,7 @@ function normalizeState(state, grill, ts = nowISO()) {
  * @returns {Promise<object>} Normalized snapshot; disconnected observations are not persisted.
  * Writes only to the owner-scoped telemetry log, never to the device.
  */
-async function capture(owner, env, grillId, fetcher = fetch) {
+async function freshGrillState(owner, env, grillId, fetcher = fetch) {
     // Re-fetch the owner’s inventory, rather than trusting an arbitrary argument.
     const auth = await getAuth(owner, env, fetcher),
         grills = await listGrills(auth, fetcher);
@@ -722,7 +724,11 @@ async function capture(owner, env, grillId, fetcher = fetch) {
           ? grills[0]
           : null;
     if (!grill) throw safeError("Choose a grill ID from list_grills (or connect a grill first).");
-    const s = normalizeState(await nextState(auth, grill.grill_id, fetcher), grill);
+    const snapshot = normalizeState(await nextState(auth, grill.grill_id, fetcher), grill);
+    return {snapshot,auth};
+}
+/** Read and persist a new connected observation. No physical command. */
+async function persistSnapshot(owner,env,s,fetcher=fetch) {
     // Log only connected observations; parameter-bind the owner and grill.
     if (s.connected) {
         // Optional coarse weather metadata is independent of grill readings.
@@ -730,7 +736,7 @@ async function capture(owner, env, grillId, fetcher = fetch) {
         try {
             const location = await env.DB.prepare(
                 "SELECT latitude,longitude FROM weather_config WHERE user_id=? AND grill_id=?",
-            ).bind(owner,grill.grill_id).first();
+            ).bind(owner,s.grill_id).first();
             s.weather = await weatherForSample(location, s.received_at, fetcher);
         } catch {
             s.weather = null;
@@ -738,14 +744,35 @@ async function capture(owner, env, grillId, fetcher = fetch) {
         await env.DB.prepare(
             "INSERT INTO samples(user_id,grill_id,observed_at,payload) VALUES(?,?,?,?)",
         )
-            .bind(owner, grill.grill_id, s.received_at, JSON.stringify(s))
+            .bind(owner, s.grill_id, s.received_at, JSON.stringify(s))
             .run();
     }
     return s;
 }
+async function capture(owner,env,grillId,fetcher=fetch) {
+    const {snapshot}=await freshGrillState(owner,env,grillId,fetcher);
+    return persistSnapshot(owner,env,snapshot,fetcher);
+}
 // ---------------------------------------------------------------------------
 // 6. MCP TOOL CATALOG AND INVOCATION
 // ---------------------------------------------------------------------------
+/** Owner-scoped local proposal workflow. Approval is browser-only and
+ * device actions cannot be issued unless separately enabled at runtime. */
+async function supervisedOperation(action,args,owner,env,browserApproval=false) {
+    try {
+        return await controlAction(action,args,owner,env,{
+            readFresh: async id=>{
+                const state=await freshGrillState(owner,env,id);
+                await persistSnapshot(owner,env,state.snapshot);
+                return state;
+            },
+        },browserApproval);
+    } catch(e) {
+        if(e instanceof ControlRefusal)throw safeError(e.message);
+        throw safeError("Supervised adjustment unavailable. Check native controller and try again only if no prior write is unresolved.");
+    }
+}
+
 // Source-of-truth schemas returned by tools/list. See MCP.md and the machine-
 // readable contract for response examples, null semantics and side effects.
 // get_live_snapshot is not read-only with respect to the local sample database,
@@ -767,7 +794,7 @@ const dashboardOutputSchema = {
         selected_grill_id: { type: ["string", "null"] },
         samples: { type: "array", maxItems: 120, items: { type: "object" } },
         note: { type: "string" },
-        grill_control: { const: "disabled" },
+        grill_control: { enum: ["disabled","supervised_trial"] },
     },
     required: ["configured", "grills", "selected_grill_id", "samples", "note", "grill_control"],
     additionalProperties: false,
@@ -841,10 +868,39 @@ const tools = [
         annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true},
     },
     {
+        name: "get_grill_adjustment",
+        description: "Read local supervised adjustment status and trial enablement. No grill action; never treat a proposed or acknowledged request as a verified setting.",
+        inputSchema:{type:"object",properties:{grill_id:{type:"string"}},required:["grill_id"],additionalProperties:false},
+        annotations:{readOnlyHint:true},
+    },
+    {
+        name: "prepare_grill_adjustment",
+        description: "Prepare ONE exact supervised temperature or Super Smoke/Keep Warm adjustment. Re-reads actual state and creates a five-minute proposal; cannot perform a physical write. Owner must approve exact proposal onsite on private dashboard. No automatic control or ignition.",
+        inputSchema:{type:"object",properties:{
+            grill_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm"]},
+            value:{type:["number","boolean"],description:"Temperature in 5°F increments (165–350), or explicit boolean for switch."},
+            probe_channel:{type:"string",description:"User-confirmed connected probe channel."},
+            resume_f:{type:"integer",minimum:165,maximum:350,description:"Required expected native resume temperature for Keep Warm OFF."},
+        },required:["grill_id","kind","value","probe_channel"],additionalProperties:false},
+        annotations:{readOnlyHint:false,destructiveHint:false},
+    },
+    {
+        name: "apply_grill_adjustment",
+        description: "Submit ONE exact owner-approved, unexpired supervised proposal, ONLY when the owner expressly requests execution and is onsite. May change actual grill heat/settings. Returns independent read-back status; uncertain means check native controller, never retry automatically. No ignition, shutdown or autonomous cook control.",
+        inputSchema:{type:"object",properties:{grill_id:{type:"string"},plan_id:{type:"string"}},required:["grill_id","plan_id"],additionalProperties:false},
+        annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:true},
+    },
+    {
+        name: "revoke_grill_adjustment",
+        description: "Cancel an unconsumed owner-scoped proposal; does not change grill settings or undo a submitted change.",
+        inputSchema:{type:"object",properties:{grill_id:{type:"string"},plan_id:{type:"string"}},required:["grill_id","plan_id"],additionalProperties:false},
+        annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true},
+    },
+    {
         name: "open_cook_dashboard",
         title: "Open WiFIRE cook dashboard",
         description:
-            "Render an in-chat WiFIRE dashboard with stored cook samples and read-only refresh controls. Use when the owner asks to open, pin, or view the grill dashboard in this conversation. A compatible host can keep it visible in picture-in-picture; otherwise it stays inline. No physical control.",
+            "Render an in-chat WiFIRE dashboard with stored cook samples and read-only refresh controls. Use when the owner asks to open, pin, or view the grill dashboard in this conversation. A compatible host can keep it visible in picture-in-picture; otherwise it stays inline. This render tool never executes a physical change.",
         inputSchema: {
             type: "object",
             properties: {
@@ -886,7 +942,7 @@ async function executeTool(name, args, owner, env) {
                 configured: !!(await env.DB.prepare("SELECT 1 FROM connections WHERE user_id=?")
                     .bind(owner)
                     .first()),
-                grill_control: "disabled",
+                grill_control: env.WIFIRE_SUPERVISED_CONTROL === "enabled" ? "supervised_trial" : "disabled",
                 live_verified: false,
             };
         case "open_cook_dashboard": {
@@ -898,7 +954,7 @@ async function executeTool(name, args, owner, env) {
                 selected_grill_id: null,
                 samples: [],
                 note: "Recorded samples only; select a grill to view history.",
-                grill_control: "disabled",
+                grill_control: status.grill_control,
             };
             if (!status.configured)
                 return {
@@ -932,6 +988,14 @@ async function executeTool(name, args, owner, env) {
             return { grills: await listGrills(await getAuth(owner, env)) };
         case "get_live_snapshot":
             return capture(owner, env, args.grill_id);
+        case "get_grill_adjustment":
+            return supervisedOperation("status",args,owner,env);
+        case "prepare_grill_adjustment":
+            return supervisedOperation("prepare",args,owner,env);
+        case "apply_grill_adjustment":
+            return supervisedOperation("apply",args,owner,env);
+        case "revoke_grill_adjustment":
+            return supervisedOperation("revoke",args,owner,env);
         case "get_cook_analysis": {
             if (args.target_f !== undefined && (typeof args.target_f !== "number" || !Number.isFinite(args.target_f) || args.target_f < 32 || args.target_f > 300))
                 throw safeError("Forecast target must be 32–300°F.");
@@ -1054,7 +1118,7 @@ async function mcp(request, env) {
                     {
                         uri: WIDGET_URI,
                         name: "WiFIRE cook dashboard",
-                        description: "Private read-only cook dashboard for the MCP Apps host.",
+                        description: "Private monitoring dashboard for MCP host; supervised proposal status only.",
                         mimeType: "text/html;profile=mcp-app",
                         _meta: WIDGET_META,
                     },
@@ -1157,6 +1221,7 @@ const page = `<!doctype html>
                 border: 1px solid #999;
                 border-radius: 7px;
             }
+            input[type="checkbox"] { width: auto; margin-right: 8px; }
             button {
                 background: #a84320;
                 color: white;
@@ -1175,6 +1240,7 @@ const page = `<!doctype html>
             .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
             .metric { padding: 16px; border: 1px solid #ddd4c6; border-radius: 10px; background: #faf8f3; }
             .metric strong { font-size: 1.65rem; display: block; margin-top: 4px; }
+            .enabled-indicator { color:#23703a; } .disabled-indicator { color:#777; }
             .muted { color: #655f56; font-size: 0.94rem; }
             #connection-state { font-weight: 600; }
             .history-wrap { overflow-x: auto; }
@@ -1252,6 +1318,33 @@ const page = `<!doctype html>
                 </div>
                 <h3>Probes</h3>
                 <div class="metrics" id="probe-cards" aria-live="polite"></div>
+                <h3>Grill settings</h3>
+                <div class="metrics">
+                    <div class="metric"><span>Super Smoke</span><strong id="smoke-indicator">Unknown</strong></div>
+                    <div class="metric"><span>Keep Warm</span><strong id="warm-indicator">Unknown</strong></div>
+                </div>
+                <details>
+                    <summary>Supervised grill adjustments</summary>
+                    <p class="muted">Experimental single-use controls. No remote ignition or automatic control. Owner must be onsite, confirm native support and exact proposal, and independently verify the result. Trial disabled by default.</p>
+                    <label for="control-probe">Confirmed connected probe channel</label>
+                    <input id="control-probe" placeholder="Enter the selected probe channel" />
+                    <label for="control-kind">Adjustment</label>
+                    <select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option></select>
+                    <label for="control-temp">Setpoint °F / expected resume °F for Keep Warm OFF</label>
+                    <input id="control-temp" type="number" min="165" max="350" step="5" value="225" />
+                    <label for="control-switch">Requested switch state</label>
+                    <select id="control-switch"><option value="true">On</option><option value="false">Off</option></select>
+                    <button id="control-prepare" class="secondary">Prepare exact adjustment</button>
+                    <button id="control-check" class="secondary">Check proposal / trial status</button>
+                    <p id="control-preview" class="muted" role="status">No proposal loaded. Preview sends no command.</p>
+                    <label><input id="control-onsite" type="checkbox" /> I am physically present, supervising the grill.</label>
+                    <label><input id="control-native" type="checkbox" /> I checked native feature support, current settings, probe and alerts. For Keep Warm, food is fully cooked or removed, and expected resume setting is safe.</label>
+                    <label><input id="control-exact" type="checkbox" /> I authorize this exact single hardware trial shown above, not other changes.</label>
+                    <button id="control-approve" disabled>Authorize this exact proposal</button>
+                    <button id="control-apply" disabled>Apply authorized adjustment</button>
+                    <button id="control-revoke" class="secondary" disabled>Revoke proposal</button>
+                    <button id="control-ack" class="secondary" disabled>Acknowledge uncertain outcome after native check</button>
+                </details>
                 <h3>Temperature history &amp; finish forecast</h3>
                 <p class="muted">Select the window and an inferred cook. Blank end means now; earlier dates allow historical comparison.</p>
                 <label for="history-end">History ending at (local time)</label>
@@ -1283,7 +1376,7 @@ const page = `<!doctype html>
                     </table>
                 </div>
                 <p id="history-label" class="muted"></p>
-                <p class="muted">Read-only view. Records are sampled, not continuous measurements. All temperatures are °F; receipt time is not a verified device timestamp.</p>
+                <p class="muted">Monitoring view. Records are sampled, not continuous measurements. All temperatures are °F; receipt time is not a verified device timestamp.</p>
             </section>
             <p>
                 <small
@@ -1295,11 +1388,12 @@ const page = `<!doctype html>
             </p>
         </main>
         <script>
-            // The browser is a thin owner-private view over the same read-only MCP operations.
+            // The browser shares read-only monitoring and one-shot gated trial proposals.
             const byId = (id) => document.getElementById(id);
             const out = byId("out"), form = byId("connect"), setup = byId("setup"),
                 dashboard = byId("dashboard"), select = byId("grill-select");
             let busy = false;
+            let controlPlan = null, trialEnabled = false;
             let cookGroups = [], mostRecentActive = false;
             // Shared analytics implementation, bundled into both private views.
             ${ANALYTICS_SCRIPT}
@@ -1394,6 +1488,11 @@ const page = `<!doctype html>
                 byId("setpoint-temp").textContent = degrees(sample?.setpoint_f);
                 byId("pellet-level").textContent = percent(sample?.pellets_pct);
                 byId("grill-mode").textContent = sample?.mode ?? "—";
+                const flag = v => v===true ? "On" : v===false ? "Off" : "Unknown";
+                for (const [id,value] of [["smoke-indicator",sample?.reported_settings?.super_smoke],["warm-indicator",sample?.reported_settings?.keep_warm]]) {
+                    byId(id).textContent=flag(value);
+                    byId(id).className=value===true?"enabled-indicator":value===false?"disabled-indicator":"";
+                }
                 const cards = byId("probe-cards");
                 cards.replaceChildren();
                 for (const probe of sample?.probes ?? []) {
@@ -1484,7 +1583,7 @@ const page = `<!doctype html>
                     select.append(option);
                 }
                 select.value = grills.length === 1 ? grills[0].grill_id : "";
-                byId("connection-state").textContent = "Account connection configured · monitoring only";
+                byId("connection-state").textContent = "Account connection configured · monitoring; supervised trials disabled unless explicitly enabled";
                 await loadHistory();
             }
 
@@ -1541,6 +1640,54 @@ const page = `<!doctype html>
                     byId("weather-lon").value=String(result.longitude);
                 }
             }
+            /** Render plan state and never optimistically change indicator. */
+            function showControl(result) {
+                const prior=controlPlan?.id;
+                trialEnabled=result.enabled===true; controlPlan=result.plan;
+                if(prior!==controlPlan?.id){
+                    byId("control-onsite").checked=false;
+                    byId("control-native").checked=false;
+                    byId("control-exact").checked=false;
+                }
+                const p=controlPlan, req=p?.requested;
+                byId("control-preview").textContent=(trialEnabled?"Supervised trial enabled. ":"Supervised trial disabled. ")+
+                    (p?("Proposal "+p.status+": "+req.kind+" → "+String(req.value)+
+                        (req.kind==="keep_warm"&&!req.value?" (resume "+req.resume_f+"°F)":"")+
+                        " · expires "+formattedTime(p.expires_at)+" · "+(p.result?.message??"No command sent.")):(result.note??"No proposal."));
+                byId("control-approve").disabled=!trialEnabled||p?.status!=="pending";
+                byId("control-apply").disabled=!trialEnabled||p?.status!=="approved";
+                byId("control-revoke").disabled=!["pending","approved"].includes(p?.status);
+                byId("control-ack").disabled=!["uncertain","executing"].includes(p?.status);
+            }
+            async function controlRequest(action) {
+                if (!select.value) throw Error("Choose a grill first.");
+                const body={grill_id:select.value,action};
+                if(action==="prepare"){
+                    body.kind=byId("control-kind").value;
+                    body.value=body.kind==="temperature"?Number(byId("control-temp").value):byId("control-switch").value==="true";
+                    body.probe_channel=byId("control-probe").value.trim();
+                    if(body.kind==="keep_warm"&&!body.value) body.resume_f=Number(byId("control-temp").value);
+                    byId("control-onsite").checked=false;byId("control-native").checked=false;byId("control-exact").checked=false;
+                }else if(action!=="status"){
+                    if(!controlPlan?.id)throw Error("Load the exact proposal first.");
+                    body.plan_id=controlPlan.id;
+                    body.onsite=byId("control-onsite").checked;
+                    body.native_checked=byId("control-native").checked;
+                    body.exact_change=byId("control-exact").checked;
+                }
+                const result=await api("/supervised-control",body);
+                showControl(result);
+                if(action==="apply"&&result.plan?.result?.observed){
+                    await loadHistory(true);
+                    byId("sample-label").textContent="Adjustment result: "+result.plan.status+" · "+formattedTime(result.plan.result.observed.received_at)+" · verify native app.";
+                }
+            }
+            byId("control-prepare").onclick=()=>run(()=>controlRequest("prepare"),"Reading fresh state and preparing proposal…");
+            byId("control-check").onclick=()=>run(()=>controlRequest("status"),"Reading proposal status…");
+            byId("control-approve").onclick=()=>run(()=>controlRequest("approve"),"Authorizing the exact proposal; no command sent…");
+            byId("control-apply").onclick=()=>run(()=>controlRequest("apply"),"Submitting one authorized adjustment; awaiting fresh read-back…");
+            byId("control-revoke").onclick=()=>run(()=>controlRequest("revoke"),"Revoking pending proposal…");
+            byId("control-ack").onclick=()=>run(()=>controlRequest("acknowledge"),"Acknowledging native verification…");
             byId("weather-save").onclick=()=>run(()=>weatherPreference("enable"),"Saving coarse weather location…");
             byId("weather-check").onclick=()=>run(()=>weatherPreference("status"),"Checking weather preference…");
             byId("weather-off").onclick=()=>run(()=>weatherPreference("disable"),"Disabling weather capture…");
@@ -1551,7 +1698,7 @@ const page = `<!doctype html>
             byId("status").onclick = restore;
             byId("refresh").onclick = () => run(refreshLive, "Waiting for a fresh WiFIRE message…");
             byId("reload-history").onclick = () => run(async () => { await loadHistory(); out.textContent = "Cook log refreshed."; }, "Reading stored observations…");
-            select.onchange = () => run(async () => { cookGroups = []; byId("forecast-target").value = ""; byId("weather-lat").value = ""; byId("weather-lon").value = ""; byId("weather-status").textContent = "Check this grill’s weather preference."; await loadHistory(); out.textContent = "Showing selected grill's recorded history."; }, "Reading selected grill history…");
+            select.onchange = () => run(async () => { cookGroups = []; showControl({enabled:false,plan:null}); byId("forecast-target").value = ""; byId("weather-lat").value = ""; byId("weather-lon").value = ""; byId("weather-status").textContent = "Check this grill’s weather preference."; await loadHistory(); out.textContent = "Showing selected grill's recorded history."; }, "Reading selected grill history…");
             byId("reconnect").onclick = () => {
                 setup.hidden = false;
                 out.textContent = "Reconnecting replaces the saved local encrypted token only after successful sign-in.";
@@ -1575,7 +1722,7 @@ const page = `<!doctype html>
  *
  * @param {Request} request - Same-origin POST carrying JSON; owner identity comes from trusted gateway.
  * @param {object} env - Runtime bindings.
- * @param {string} path - One of /connect, /status, /disconnect, /grills, /snapshot, /history.
+ * @param {string} path - One of the private allowlisted browser routes (including supervised-control).
  * @returns {Promise<Response>} Sanitized JSON result or 400/401/403 error.
  * Disconnect removes this owner’s local encrypted token row, not history or the provider account. It does not remotely revoke any upstream token.
  */
@@ -1590,7 +1737,7 @@ async function browserAction(request, env, path) {
         if (path === "/grills") return json(await executeTool("list_grills", {}, owner, env));
         // Dashboard browser endpoints use exactly the existing owner-scoped MCP tool methods.
         // Inputs are constrained; they cannot pass a command name, owner ID or token.
-        if (path === "/snapshot" || path === "/history" || path === "/weather-config") {
+        if (path === "/snapshot" || path === "/history" || path === "/weather-config" || path === "/supervised-control") {
             const body = await request.json();
             if (
                 !body ||
@@ -1598,6 +1745,11 @@ async function browserAction(request, env, path) {
                 !/^[\w.-]{1,128}$/.test(body.grill_id)
             )
                 return json({ error: "Choose a valid grill ID from your inventory." }, 400);
+            if (path === "/supervised-control") {
+                if (!["status","prepare","approve","apply","revoke","acknowledge"].includes(body.action))
+                    throw safeError("Unsupported supervised-control action.");
+                return json(await supervisedOperation(body.action,body,owner,env,true));
+            }
             if (path === "/weather-config") {
                 return json(await executeTool("configure_weather_capture",{
                     grill_id:body.grill_id,action:body.action,latitude:body.latitude,longitude:body.longitude,
@@ -1620,6 +1772,9 @@ async function browserAction(request, env, path) {
         // Remove this owner’s connection only. Recorded history remains.
         if (path === "/disconnect") {
             await env.DB.prepare("DELETE FROM connections WHERE user_id=?").bind(owner).run();
+            try {
+                await env.DB.prepare("UPDATE control_plans SET status='cancelled' WHERE user_id=? AND status IN ('pending','approved')").bind(owner).run();
+            } catch { /* Read-only installations without this migration still disconnect. */ }
             return json({ connected: false });
         }
         // Validate input lengths; use credentials only for the upstream exchange.
@@ -1672,7 +1827,7 @@ export default {
      *
      * @param {Request} request - Incoming gateway request.
      * @param {object} env - Runtime bindings.
-     * @returns {Promise<Response>} HTTP result; never dispatches a device-control route.
+     * @returns {Promise<Response>} HTTP result; supervised adjustments are explicitly gated, never arbitrary commands.
      */
     async fetch(request, env) {
         const { pathname } = new URL(request.url);
@@ -1690,7 +1845,7 @@ export default {
                 },
             });
         if (
-            ["/connect", "/disconnect", "/status", "/grills", "/snapshot", "/history", "/weather-config"].includes(
+            ["/connect", "/disconnect", "/status", "/grills", "/snapshot", "/history", "/weather-config", "/supervised-control"].includes(
                 pathname,
             ) &&
             request.method === "POST"
