@@ -28,6 +28,7 @@ const sample = {
     setpoint_f: 225,
     pellets_pct: 55,
     probes: [{ channel: "p0", connected: true, temperature_f: 100, target_f: 145 }],
+    reported_settings: {super_smoke:true,keep_warm:false},
 };
 
 test("Every dashboard action requires authenticated same-origin identity before DB access", async () => {
@@ -36,7 +37,7 @@ test("Every dashboard action requires authenticated same-origin identity before 
             throw Error("Unauthorized browser must not access database");
         },
     };
-    for (const path of ["/grills", "/snapshot", "/history", "/weather-config"]) {
+    for (const path of ["/grills", "/snapshot", "/history", "/weather-config", "/supervised-control"]) {
         assert.equal((await worker.fetch(request(path, {}, {}), env)).status, 401);
         assert.equal(
             (
@@ -202,6 +203,8 @@ test("Saved connection opens dashboard with historical sample and no automatic l
     assert.equal(el("setup").hidden, true);
     assert.equal(el("dashboard").hidden, false);
     assert.equal(el("grill-temp").textContent, "225°F");
+    assert.equal(el("smoke-indicator").textContent,"On");
+    assert.equal(el("warm-indicator").textContent,"Off");
     assert.equal(el("cook-analytics").childNodes[0].tagName, "svg");
     assert.match(el("sample-label").textContent, /Most recent stored sample/);
     assert.deepEqual(

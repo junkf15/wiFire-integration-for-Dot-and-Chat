@@ -1,0 +1,240 @@
+/**
+ * Supervised one-shot grill adjustments. Browser-only approval and an
+ * explicit runtime trial enablement are separate from source/PR approval.
+ * No autonomous control, remote start, arbitrary command, or blind retry.
+ * Native Traeger controls and onsite supervision always take precedence.
+ */
+import { encodeAdjustment, submitAdjustment } from "./control-transport.js";
+
+export class ControlRefusal extends Error {}
+
+const EXPIRY_MS = 5 * 60000;
+const DWELL_MS = 2 * 60000;
+const fresh = n => typeof n === "number" && Number.isFinite(n);
+
+/**
+ * Produce a minimal safe metadata snapshot from upstream state. A source
+ * device clock is accepted only if epoch seconds plausibly close to receipt.
+ * Missing or invalid device limits/clock prevent real writes, not reads.
+ */
+export function controlObservation(raw, receipt) {
+    const status = raw?.status ?? {}, limits = raw?.limits ?? {};
+    const n = v => (typeof v === "number" || (typeof v === "string" && v.trim())) && Number.isFinite(Number(v)) ? Number(v) : null;
+    const time = n(status.time);
+    const deviceTime = time !== null && time > 1000000000 && Math.abs(time * 1000 - Date.parse(receipt)) <= 120000
+        ? new Date(time * 1000).toISOString() : null;
+    const faults = [status.error, status.error_code, status.fault].filter(v => v !== null && v !== undefined);
+    const noReportedFault = faults.every(v => v === false || v === 0 || v === "0" || v === "");
+    return { device_at: deviceTime, min_f: n(status.units)===1?n(limits.min_grill_temp):null, max_f: n(status.units)===1?n(limits.max_grill_temp):null,
+        reported_fault: !noReportedFault };
+}
+
+/**
+ * Validate proposal shape and bounds before obtaining a device observation.
+ * Inputs: owner-selected grill, exact requested action, connected probe and
+ * for Keep Warm off an explicitly confirmed native resume target.
+ * Output: immutable normalized local proposal. No external calls.
+ */
+export function parseAdjustment(args) {
+    const {grill_id, kind, value, probe_channel, resume_f} = args;
+    if (typeof grill_id !== "string" || !/^[\w.-]{1,128}$/.test(grill_id))
+        throw new ControlRefusal("Choose a grill from the account inventory.");
+    if (typeof probe_channel !== "string" || !probe_channel || probe_channel.length > 100)
+        throw new ControlRefusal("Select a connected probe explicitly.");
+    try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment."); }
+    if (kind === "keep_warm" && value === false &&
+        (!Number.isInteger(resume_f) || resume_f < 165 || resume_f > 350 || resume_f % 5 !== 0))
+        throw new ControlRefusal("Confirm the expected native cooking temperature before resuming from Keep Warm.");
+    return {grill_id, kind, value, probe_channel, resume_f:kind==="keep_warm"&&!value?resume_f:null};
+}
+
+/**
+ * Enforce a supervised conservative trial envelope, not a manufacturer
+ * guarantee or food-safety monitor. Requires a verified fresh receipt and
+ * advancing trustworthy device clock, manual cook and known model limits.
+ * Always compare against actual state; never use historical cards.
+ */
+export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = null) {
+    const obs = snapshot?.control_observation ?? {};
+    const flags = snapshot?.reported_settings ?? {};
+    const t = Date.parse(snapshot?.received_at), device = Date.parse(obs.device_at);
+    if (!snapshot?.connected || snapshot.mode !== "Manual Cook" || snapshot.reported_units !== "F" ||
+        !fresh(t) || t > now + 1000 || now - t > 30000 ||
+        !fresh(device) || device > now + 10000 || now - device > 120000 ||
+        !fresh(snapshot.grill_f) || !fresh(snapshot.setpoint_f) ||
+        obs.reported_fault !== false || !fresh(obs.min_f) || !fresh(obs.max_f) ||
+        obs.min_f >= obs.max_f || obs.min_f > snapshot.setpoint_f || obs.max_f < snapshot.setpoint_f)
+        throw new ControlRefusal("Manual cook, fresh device clock, Fahrenheit, plausible actual/setpoint and reported limits are required.");
+    // In addition to native limits, this first trial is limited to 165–350°F,
+    // with ≤25°F per temperature change and no known low hopper or major swing.
+    if (snapshot.setpoint_f < 165 || snapshot.setpoint_f > 350 ||
+        Math.abs(snapshot.grill_f-snapshot.setpoint_f) > 65 ||
+        (fresh(snapshot.pellets_pct) && snapshot.pellets_pct <= 15))
+        throw new ControlRefusal("Grill state is outside the supervised trial envelope.");
+    const probe = (snapshot.probes ?? []).find(p=>p.channel===plan.probe_channel);
+    if (!probe?.connected || !fresh(probe.temperature_f) || probe.temperature_f < 32 ||
+        probe.temperature_f > 250)
+        throw new ControlRefusal("The selected probe must be connected and plausible.");
+    if (typeof flags.super_smoke !== "boolean" || typeof flags.keep_warm !== "boolean")
+        throw new ControlRefusal("Smoke and Keep Warm indicators must both be confirmed by telemetry.");
+    // Any intervening native adjustment invalidates the prepared plan.
+    if (baseline && (snapshot.setpoint_f !== baseline.setpoint_f ||
+        flags.super_smoke !== baseline.reported_settings.super_smoke ||
+        flags.keep_warm !== baseline.reported_settings.keep_warm ||
+        device <= Date.parse(baseline.control_observation.device_at)))
+        throw new ControlRefusal("State changed or device clock did not advance. Prepare a new proposal.");
+    if (plan.kind === "temperature") {
+        if (flags.keep_warm || plan.value < obs.min_f || plan.value > obs.max_f ||
+            Math.abs(plan.value-snapshot.setpoint_f)>25)
+            throw new ControlRefusal("Temperature must be within device limits, within 25°F of current setpoint and Keep Warm off.");
+        if (flags.super_smoke && (plan.value < 185 || plan.value > 225))
+            throw new ControlRefusal("Turn Super Smoke off before leaving the conservative 185–225°F band.");
+    } else if (plan.kind === "super_smoke" && plan.value) {
+        // All listed supported models fit a conservative common band of
+        // 185–225°F; exact support must also be checked in the native app.
+        if (flags.keep_warm || snapshot.setpoint_f < 185 || snapshot.setpoint_f > 225)
+            throw new ControlRefusal("Super Smoke requires Keep Warm off and setpoint 185–225°F.");
+    } else if (plan.kind === "keep_warm") {
+        if (flags.super_smoke) throw new ControlRefusal("Turn Super Smoke off first.");
+        if (!plan.value && (plan.resume_f < obs.min_f || plan.resume_f > obs.max_f))
+            throw new ControlRefusal("Expected resume temperature outside reported model limits.");
+    }
+    return plan.kind==="temperature" ? snapshot.setpoint_f===plan.value : flags[plan.kind]===plan.value;
+}
+
+/**
+ * Verify read-back against actual typed state after submission. Require a
+ * later device timestamp, correct operation, plausible manual state. For
+ * Keep Warm both the flag and reported resume temperature (on disable) are
+ * checked. Never claim that a verified flag proves food temperature.
+ */
+export function verifiedReadback(plan, before, after, now = Date.now()) {
+    try {
+        if (!after?.connected || after.mode !== "Manual Cook" || after.reported_units !== "F" ||
+            !fresh(after.grill_f) || !fresh(after.setpoint_f) || after.setpoint_f<165 || after.setpoint_f>350 ||
+            after.control_observation?.reported_fault !== false ||
+            !fresh(Date.parse(after.received_at)) || now-Date.parse(after.received_at)>30000 ||
+            !fresh(Date.parse(after.control_observation?.device_at)) ||
+            Date.parse(after.control_observation.device_at)<=Date.parse(before.control_observation.device_at) ||
+            Math.abs(now-Date.parse(after.control_observation.device_at))>120000) return false;
+        const beforeFlags=before.reported_settings,afterFlags=after.reported_settings;
+        if(plan.kind==="temperature")return after.setpoint_f===plan.value&&afterFlags?.super_smoke===beforeFlags.super_smoke&&afterFlags?.keep_warm===beforeFlags.keep_warm;
+        if(afterFlags?.[plan.kind]!==plan.value)return false;
+        if(plan.kind==="super_smoke")return after.setpoint_f===before.setpoint_f&&afterFlags.keep_warm===beforeFlags.keep_warm;
+        if(afterFlags.super_smoke!==false)return false;
+        return plan.value ? [165,180,before.setpoint_f].includes(after.setpoint_f) : after.setpoint_f===plan.resume_f;
+    } catch { return false; }
+}
+
+/**
+ * Return safe plan metadata only. Never serialize a bearer, signed URL, raw
+ * MQTT payload or any other private upstream account state.
+ */
+function publicPlan(row, enabled, now) {
+    if (!row) return {enabled, plan:null};
+    const plan = JSON.parse(row.proposal), baseline = JSON.parse(row.baseline);
+    return {enabled, plan:{id:row.plan_id,status:["pending","approved"].includes(row.status)&&row.expires_ms<=now?"expired":row.status,
+        expires_at:new Date(row.expires_ms).toISOString(),requested:plan,
+        baseline:{received_at:baseline.received_at,setpoint_f:baseline.setpoint_f,reported_settings:baseline.reported_settings},
+        result:row.result?JSON.parse(row.result):null}};
+}
+
+/**
+ * Fixed, owner-scoped command service. Dependencies are injected so tests
+ * run entirely offline. Browser approval is not exposed through MCP.
+ *
+ * readFresh(grill) returns {snapshot, auth} from authorized passive telemetry.
+ * All DB operations bind the gateway owner and grill; plan data is immutable.
+ */
+export async function controlAction(action, args, owner, env, deps, browserApproval = false) {
+    const enabled = env.WIFIRE_SUPERVISED_CONTROL === "enabled";
+    const now=deps.now?.()??Date.now();
+    const id=args.grill_id;
+    if (!owner || typeof id!=="string" || !/^[\w.-]{1,128}$/.test(id))
+        throw new ControlRefusal("Authenticated owner and valid grill required.");
+    // A status read never calls upstream or enables controls.
+    const latest = () => env.DB.prepare("SELECT * FROM control_plans WHERE user_id=? AND grill_id=? ORDER BY created_ms DESC LIMIT 1").bind(owner,id).first();
+    const exact = () => env.DB.prepare("SELECT * FROM control_plans WHERE user_id=? AND grill_id=? AND plan_id=?").bind(owner,id,args.plan_id).first();
+    if (action==="status") return publicPlan(await latest(),enabled,now);
+    if (action==="prepare") {
+        const plan=parseAdjustment(args);
+        const previous=await latest();
+        if (previous && ["executing","uncertain"].includes(previous.status))
+            throw new ControlRefusal("Prior adjustment outcome is uncertain or in progress. Check native controller before clearing.");
+        const {snapshot}=await deps.readFresh(id);
+        const preparedAt=deps.now?.()??Date.now();
+        if (validateAdjustment(plan,snapshot,preparedAt)) return {enabled,plan:null,note:"Already at requested setting. No command necessary."};
+        if(plan.kind==="keep_warm" && !plan.value && snapshot.reported_settings.keep_warm){
+            // Some controllers report the previous setpoint while holding and
+            // some report 165/180°F. In the latter case only our own latest
+            // verified enabling action can establish the prior setpoint.
+            const previousPlan=previous?.proposal?JSON.parse(previous.proposal):null;
+            const previousBaseline=previous?.baseline?JSON.parse(previous.baseline):null;
+            const knownResume=snapshot.setpoint_f>180?snapshot.setpoint_f:
+                previous?.status==="verified"&&previousPlan?.kind==="keep_warm"&&previousPlan.value===true?previousBaseline?.setpoint_f:null;
+            if(knownResume!==plan.resume_f)
+                throw new ControlRefusal("Native resume temperature cannot be independently established; use the native controller.");
+        }
+        // Replacing an unconsumed proposal revokes it. An atomic unique
+        // partial index prevents a concurrent second active proposal.
+        await env.DB.prepare("UPDATE control_plans SET status='cancelled' WHERE user_id=? AND grill_id=? AND status IN ('pending','approved')").bind(owner,id).run();
+        const planId=crypto.randomUUID();
+        await env.DB.prepare("INSERT INTO control_plans(user_id,grill_id,plan_id,created_ms,expires_ms,status,proposal,baseline) VALUES(?,?,?,?,?,'pending',?,?)")
+            .bind(owner,id,planId,preparedAt,preparedAt+EXPIRY_MS,JSON.stringify(plan),JSON.stringify(snapshot)).run();
+        return publicPlan(await latest(),enabled,preparedAt);
+    }
+    if (typeof args.plan_id !== "string") throw new ControlRefusal("Exact proposal ID required.");
+    const row=await exact();
+    if(!row)throw new ControlRefusal("No matching owner proposal.");
+    if(action==="revoke"){
+        await env.DB.prepare("UPDATE control_plans SET status='cancelled' WHERE user_id=? AND grill_id=? AND plan_id=? AND status IN ('pending','approved')").bind(owner,id,row.plan_id).run();
+        return publicPlan(await exact(),enabled,now);
+    }
+    if(action==="acknowledge"){
+        if(!browserApproval || args.onsite!==true || args.native_checked!==true ||
+            !(row.status==="uncertain" || (row.status==="executing" && now>row.expires_ms+60000)))
+            throw new ControlRefusal("Check native controller onsite and acknowledge the uncertain outcome in the private dashboard.");
+        await env.DB.prepare("UPDATE control_plans SET status='acknowledged' WHERE user_id=? AND grill_id=? AND plan_id=? AND status IN ('uncertain','executing')").bind(owner,id,row.plan_id).run();
+        return publicPlan(await exact(),enabled,now);
+    }
+    if(!enabled)throw new ControlRefusal("Supervised hardware trial disabled. Owner must separately enable a verified trial.");
+    if(row.expires_ms<=now)throw new ControlRefusal("Proposal expired. Prepare a new one.");
+    if(action==="approve"){
+        // Browser-only path. A prior chat/tool call cannot impersonate the
+        // native confirmation button. No physical action at approval time.
+        if(!browserApproval || args.onsite!==true || args.native_checked!==true ||
+            args.exact_change!==true || row.status!=="pending")
+            throw new ControlRefusal("Owner must review exact change onsite and confirm native support in private dashboard.");
+        const updated=await env.DB.prepare("UPDATE control_plans SET status='approved' WHERE user_id=? AND grill_id=? AND plan_id=? AND status='pending' AND expires_ms>?").bind(owner,id,row.plan_id,now).run();
+        if(updated.meta?.changes!==1)throw new ControlRefusal("Proposal no longer pending.");
+        return publicPlan(await exact(),enabled,now);
+    }
+    if(action!=="apply" || row.status!=="approved")throw new ControlRefusal("Exact, unexpired owner-approved proposal required.");
+    const plan=JSON.parse(row.proposal), baseline=JSON.parse(row.baseline);
+    // Claim a single-use lock before any physical action. Deny if any earlier
+    // execution is unresolved or any attempt was within the dwell period.
+    const claimed=await env.DB.prepare("UPDATE control_plans SET status='executing',attempt_ms=? WHERE user_id=? AND grill_id=? AND plan_id=? AND status='approved' AND expires_ms>? AND NOT EXISTS (SELECT 1 FROM control_plans p WHERE p.user_id=? AND p.grill_id=? AND p.plan_id<>? AND (p.status IN ('executing','uncertain') OR p.attempt_ms>?))")
+        .bind(now,owner,id,row.plan_id,now,owner,id,row.plan_id,now-DWELL_MS).run();
+    if(claimed.meta?.changes!==1)throw new ControlRefusal("Another adjustment, unresolved outcome or minimum dwell blocks this request.");
+    let status,result,mayHaveSent=false;
+    try {
+        const {snapshot,auth}=await deps.readFresh(id);
+        const checkNow=deps.now?.()??Date.now();
+        if(checkNow>=row.expires_ms || validateAdjustment(plan,snapshot,checkNow,baseline))
+            throw new ControlRefusal("Proposal expired or setting already changed. No command sent.");
+        // An attempt logged before the actual post protects against ambiguous
+        // timeouts. No automatic retry regardless of provider response.
+        mayHaveSent=true;
+        await (deps.submit??submitAdjustment)(id,auth.idToken,plan.kind,plan.value);
+        const {snapshot:after}=await deps.readFresh(id);
+        status=verifiedReadback(plan,snapshot,after,deps.now?.()??Date.now())?"verified":"uncertain";
+        result={message:status==="verified"?"Requested setting independently reported after the write. Check native controller.":"Write acknowledgement received, but matching fresh read-back not confirmed. Check native controller; no retry.",
+            observed:{received_at:after.received_at,setpoint_f:after.setpoint_f,reported_settings:after.reported_settings}};
+    }catch{
+        status=mayHaveSent?"uncertain":"rejected";
+        result={message:mayHaveSent?"Write outcome uncertain. Check native controller onsite; no retry.":"Preflight failed; no device command sent. Prepare a new proposal after checking native controller."};
+    }
+    await env.DB.prepare("UPDATE control_plans SET status=?,result=? WHERE user_id=? AND grill_id=? AND plan_id=? AND status='executing'")
+        .bind(status,JSON.stringify(result),owner,id,row.plan_id).run();
+    return publicPlan(await exact(),enabled,deps.now?.()??Date.now());
+}

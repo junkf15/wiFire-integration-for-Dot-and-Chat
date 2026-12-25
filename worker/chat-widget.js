@@ -63,7 +63,7 @@ export const WIDGET_HTML = `<!doctype html>
 </style>
 </head>
 <body>
-    <div class="top"><h2>WiFIRE cook monitor</h2><span class="badge">READ ONLY</span></div>
+    <div class="top"><h2>WiFIRE cook monitor</h2><span class="badge">MONITOR / PROPOSALS</span></div>
     <p id="state" class="muted" role="status" aria-live="polite">Connecting to the chat host…</p>
     <div id="connected" hidden>
         <label for="grill">Grill</label> <select id="grill"></select>
@@ -84,7 +84,18 @@ export const WIDGET_HTML = `<!doctype html>
         </div>
         <h3>Probes / reported settings</h3>
         <div id="probes" class="metrics"></div>
+        <div class="metrics"><div class="metric"><span>Super Smoke</span><strong id="smoke-indicator">Unknown</strong></div><div class="metric"><span>Keep Warm</span><strong id="warm-indicator">Unknown</strong></div></div>
         <p id="settings" class="muted"></p>
+        <details>
+            <summary>Supervised adjustment proposal</summary>
+            <p class="muted">Prepare one exact change here, then use the private dashboard to review and authorize it onsite. No command is sent by this widget.</p>
+            <label for="control-probe">Confirmed probe channel</label><input id="control-probe" />
+            <label for="control-kind">Setting</label><select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option></select>
+            <label for="control-temp">Setpoint °F / resume °F for Keep Warm off</label><input id="control-temp" type="number" min="165" max="350" step="5" value="225" />
+            <label for="control-switch">Switch state</label><select id="control-switch"><option value="true">On</option><option value="false">Off</option></select>
+            <button id="control-prepare">Prepare proposal</button><button id="control-status">Check proposal status</button>
+            <p id="control-info" class="muted">Owner approval takes place on the private dashboard.</p>
+        </details>
         <h3>Temperature history &amp; finish forecast</h3>
         <label for="history-end">History ending (local time)</label>
         <input id="history-end" type="datetime-local" />
@@ -171,7 +182,7 @@ export const WIDGET_HTML = `<!doctype html>
     /** Call only the fixed tool list; no free-form endpoint, method, owner or command. */
     async function serverTool(name, args = {}) {
         if (!initialized) throw new Error("Chat host connection is not ready.");
-        if (!["get_cook_history","get_live_snapshot","list_grills","connection_status"].includes(name)) {
+        if (!["get_cook_history","get_live_snapshot","list_grills","connection_status","get_grill_adjustment","prepare_grill_adjustment"].includes(name)) {
             throw new Error("Unsupported dashboard operation.");
         }
         return decode(await rpc("tools/call", { name, arguments: args }));
@@ -253,6 +264,8 @@ export const WIDGET_HTML = `<!doctype html>
         }
         if (!probes.childNodes.length) probes.append(el("p", "No probe reported.", "muted"));
         const settings = sample?.reported_settings;
+        byId("smoke-indicator").textContent=yesNo(settings?.super_smoke);
+        byId("warm-indicator").textContent=yesNo(settings?.keep_warm);
         byId("settings").textContent = settings
             ? "Super Smoke: " + yesNo(settings.super_smoke) + " · Keep Warm: " + yesNo(settings.keep_warm) + " · Timer: " + (Number.isFinite(settings.timer_seconds_remaining) ? settings.timer_seconds_remaining + " seconds remaining" : "Unknown")
             : "Additional settings not reported in this sample.";
@@ -370,6 +383,21 @@ export const WIDGET_HTML = `<!doctype html>
     byId("forecast-target").onchange=drawAnalytics;
     byId("history-end").onchange=()=>safeRun(readHistory,"Reading historical cook window…");
     byId("history-hours").onchange=()=>safeRun(readHistory,"Reading historical cook window…");
+    /** Prepare only; this iframe has no browser approval or apply path. */
+    async function controlPreview(prepare) {
+        if(!activeGrill)throw Error("Select a grill.");
+        const args={grill_id:activeGrill};
+        if(prepare){
+            args.kind=byId("control-kind").value;
+            args.value=args.kind==="temperature"?Number(byId("control-temp").value):byId("control-switch").value==="true";
+            args.probe_channel=byId("control-probe").value.trim();
+            if(args.kind==="keep_warm"&&!args.value)args.resume_f=Number(byId("control-temp").value);
+        }
+        const r=await serverTool(prepare?"prepare_grill_adjustment":"get_grill_adjustment",args);
+        byId("control-info").textContent=(r.enabled?"Trial enabled":"Trial disabled")+" · "+(r.plan?r.plan.status+": "+r.plan.requested.kind+" → "+r.plan.requested.value:r.note??"No pending proposal.")+" Review on your private dashboard.";
+    }
+    byId("control-prepare").onclick=()=>safeRun(()=>controlPreview(true),"Preparing exact proposal without a write…");
+    byId("control-status").onclick=()=>safeRun(()=>controlPreview(false),"Reading proposal status…");
     byId("pin").onclick = () => display("pip");
     byId("inline").onclick = () => display("inline");
     byId("refresh").onclick = () => safeRun(readLive,"Waiting for fresh WiFIRE telemetry…");

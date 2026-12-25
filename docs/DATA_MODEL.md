@@ -128,3 +128,12 @@ Null/omitted weather is unavailable or not captured. Coordinates do not
 appear in the sample payload; prior samples are not backfilled. Cook windows
 and forecasts are computed from selected samples on demand, not stored as
 observed values. See [model and comparison rules](COOK_ANALYTICS.md).
+
+## Supervised control metadata (migration 0002)
+
+Snapshot optional `control_observation` gives plausible epoch device time,
+reported Fahrenheit min/max (null on unknown/Celsius) and mapped fault
+indication. Unknown fields fail closed for trials; not proof of safety.
+`control_plans` is owner/grill/plan-scoped, with a single active proposal
+index, immutable proposal/baseline JSON, expiry, status, attempt time and
+sanitized outcome. No credential or raw command token persists.

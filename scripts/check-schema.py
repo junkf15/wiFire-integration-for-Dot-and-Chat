@@ -18,7 +18,7 @@ with sqlite3.connect(":memory:") as db:
     tables = db.execute(
         "SELECT name FROM sqlite_master WHERE type='table'"
     ).fetchall()
-    assert {"connections", "samples", "weather_config"}.issubset({row[0] for row in tables})
+    assert {"connections", "samples", "weather_config", "control_plans"}.issubset({row[0] for row in tables})
 
     # Insert two fake owners and exercise the single-owner UPSERT.
     db.execute("INSERT INTO connections VALUES(?,?,?)", ("owner-a", "cipher-a", "t0"))
@@ -62,6 +62,20 @@ with sqlite3.connect(":memory:") as db:
     db.execute("DELETE FROM weather_config WHERE user_id=? AND grill_id=?", ("owner-a", "same-grill-id"))
     assert db.execute("SELECT latitude,longitude FROM weather_config WHERE user_id=? AND grill_id=?",
                       ("owner-b", "same-grill-id")).fetchone() == (41.1, -101.6)
+
+    # Owner scope and independent one-active-proposal uniqueness.
+    for owner in ("owner-a", "owner-b"):
+        db.execute("INSERT INTO control_plans(user_id,grill_id,plan_id,created_ms,expires_ms,status,proposal,baseline) VALUES(?,?,?,?,?,'pending',?,?)",
+                   (owner, "same-grill-id", "p1", 1, 100, "{}", "{}"))
+    try:
+        db.execute("INSERT INTO control_plans(user_id,grill_id,plan_id,created_ms,expires_ms,status,proposal,baseline) VALUES(?,?,?,?,?,'approved',?,?)",
+                   ("owner-a", "same-grill-id", "p2", 2, 100, "{}", "{}"))
+        raise AssertionError("Multiple outstanding owner/grill proposals")
+    except sqlite3.IntegrityError:
+        pass
+    db.execute("UPDATE control_plans SET status='cancelled' WHERE user_id=? AND grill_id=? AND plan_id=?",
+               ("owner-a", "same-grill-id", "p1"))
+    assert db.execute("SELECT status FROM control_plans WHERE user_id=?", ("owner-b",)).fetchone() == ("pending",)
 
     # Disconnect removes only the selected owner’s connection, retaining history.
     db.execute("DELETE FROM connections WHERE user_id=?", ("owner-a",))

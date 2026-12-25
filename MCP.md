@@ -260,9 +260,9 @@ Sample error:
 | --- | --- | --- |
 | Read chamber, probe, target, pellet level, mode | Implemented; first native-app comparison succeeded | Snapshot or explicit error |
 | Read historical samples | Implemented | Sample list and gap caveat |
-| Change chamber setpoint | **Not implemented** | Unsupported tool; user adjusts in native app |
+| Change chamber setpoint | Gated supervised trial, disabled by default | Exact onsite browser-approved proposal; no hardware verification yet |
 | Set probe alert/target or cooking timer | **Not implemented** | Unsupported tool; user adjusts in native app |
-| Toggle Super Smoke or Keep Warm | **Not implemented** | Unsupported tool; user adjusts in native app |
+| Toggle Super Smoke or Keep Warm | Gated supervised trial, disabled by default | Exact onsite browser-approved proposal; no hardware verification yet |
 | Shutdown | **Not implemented** | User uses native app or controls |
 | Remote ignition | **Not supported or planned** | Physical start only |
 | Automatically hit a finish time | **Advisory only** | Estimate from actual observations; no grill changes |
@@ -297,7 +297,7 @@ linked via `_meta.ui.resourceUri`, advertised through resources/list and served
 through resources/read with `text/html;profile=mcp-app`.
 
 Decoded output includes configured flag, account grills, selected_grill_id (or null),
-samples, note and grill_control="disabled". A new invocation receives the same
+samples, note and grill_control="disabled" (or "supervised_trial" if deliberately enabled). A new invocation receives the same
 owner-scoped server history, not separate chat-local telemetry. Other chat participants
 should not receive private device data unless the owner chooses that audience.
 Click **Read live** to take a fresh sample; **Refresh log** reads recorded history.
@@ -354,3 +354,21 @@ weather query fields are sent to Open-Meteo, never credentials or telemetry.
 Full assumptions, formulas, uncertainty and comparison semantics:
 [Cook analytics](docs/COOK_ANALYTICS.md). Use `get_live_snapshot` separately
 for fresh actual readings; analysis alone is not live monitoring.
+
+## 10. Supervised single-use adjustment tools (experimental)
+
+Read-only monitoring remains independent. Write-trial runtime flag
+`WIFIRE_SUPERVISED_CONTROL` is disabled by default. After separate owner
+authorization to trial physical changes, prepare the exact requested action
+via `prepare_grill_adjustment` (grill_id, kind = temperature/super_smoke/
+keep_warm, value = Fahrenheit integer or boolean, probe_channel, resume_f
+required for Keep Warm off). A fresh state and owner-scoped five-minute
+proposal are returned; no write. Read status via `get_grill_adjustment`.
+Only the authenticated private webpage allows onsite owner to authorize
+that exact action. The assistant must never approve or impersonate the owner.
+After explicit owner authorization and request to execute, call
+`apply_grill_adjustment` (grill_id, plan_id) once. A matching actual
+independent later state is "verified"; "uncertain" means use native app,
+never retry. `revoke_grill_adjustment` cancels an unconsumed proposal.
+No ignition, shutdown, arbitrary commands, global or autonomous control.
+For exact bounds and live acceptance see [supervised controls](docs/SUPERVISED_CONTROLS.md).

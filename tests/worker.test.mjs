@@ -148,7 +148,7 @@ test("encrypted credentials bind to owner and wrong key fails", async () => {
     await assert.rejects(unseal(sealed, "owner-2", env));
 });
 // Purpose: Call tools/list and compare names to the read-only allowlist. Each tool must reject missing owner identity; an unsupported command must remain unavailable.
-test("MCP tools list contains only read/telemetry and local weather preference tools, all calls require identity", async () => {
+test("MCP tools list contains only telemetry, metadata and gated adjustment tools, all calls require identity", async () => {
     const res = await worker.fetch(
         new Request("https://example.test/mcp", {
             method: "POST",
@@ -165,6 +165,10 @@ test("MCP tools list contains only read/telemetry and local weather preference t
             "get_cook_history",
             "get_cook_analysis",
             "configure_weather_capture",
+            "get_grill_adjustment",
+            "prepare_grill_adjustment",
+            "apply_grill_adjustment",
+            "revoke_grill_adjustment",
             "open_cook_dashboard",
             "connection_status",
         ],

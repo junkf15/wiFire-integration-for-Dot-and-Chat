@@ -114,3 +114,12 @@ weather failures, owner-scoped weather preferences and historical query dates.
 Existing browser and chat widget fixtures assert actual SVG creation; host
 rendering and weather capture require post-approval live acceptance.
 The additive migration runs in the SQLite schema test alongside existing tables.
+
+## Supervised adjustment fixtures
+
+`tests/supervised-control.test.mjs` uses real ephemeral SQLite and mocked
+readback/transport. It checks exact setpoint and on/off encoding, explicit
+runtime flag, browser-only approval, clock, limits, active state and probe,
+native override, expiry, revoke, atomic claim, minimum dwell and uncertain
+result no-retry lock. No real hardware messages. Test separately onsite after
+express authorization, as described in [supervised controls](SUPERVISED_CONTROLS.md).

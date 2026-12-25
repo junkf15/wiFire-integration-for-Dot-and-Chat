@@ -56,6 +56,7 @@ export function forecastCook(samples, now = Date.now(), targetOverride = null, a
         if (!probe.connected || !valid(probe.temperature_f)) return unavailable("Probe unavailable");
         if (!valid(base.target_f)) return unavailable("No target");
         if (probe.temperature_f >= base.target_f) return unavailable("Target reading reached; verify independently");
+        if (last.reported_settings?.keep_warm===true) return unavailable("Keep Warm active; cook projection paused");
         if (!activeWindow || now - t0 > 45 * 60000 || t0 > now + 60000) return unavailable("Historical or stale; no live ETA");
         if (!["Manual Cook", "Custom Cook"].includes(last.mode) || !valid(chamber) || chamber <= base.target_f + 2)
             return unavailable("Chamber/setpoint cannot support this projection");
@@ -64,7 +65,8 @@ export function forecastCook(samples, now = Date.now(), targetOverride = null, a
         for (let i = samples.length - 1; i >= 0; i--) {
             const s = samples[i], t = Date.parse(s.received_at);
             const p = (s.probes ?? []).find(p => p.channel === probe.channel && p.connected && valid(p.temperature_f));
-            if (!p || !valid(s.grill_f) || !valid(s.setpoint_f) ||
+            if (!p || !valid(s.grill_f) || !valid(s.setpoint_f) || s.reported_settings?.keep_warm===true ||
+                (typeof last.reported_settings?.super_smoke==="boolean" && typeof s.reported_settings?.super_smoke==="boolean" && s.reported_settings.super_smoke!==last.reported_settings.super_smoke) ||
                 Math.abs(s.setpoint_f - chamber) > 10 || !["Manual Cook", "Custom Cook"].includes(s.mode) ||
                 t0 - t > 90 * 60000 || (points.length && points[0].t - t > 45 * 60000)) break;
             points.unshift({t, meat:p.temperature_f, grill:s.grill_f});

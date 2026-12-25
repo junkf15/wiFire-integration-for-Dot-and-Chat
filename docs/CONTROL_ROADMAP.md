@@ -1,18 +1,16 @@
-# Supervised cooking control — future requirements, not implemented
+# Supervised cooking control — trial implemented, automation future
 
-The repository goal includes adjusting temperatures and settings to meet a
-user-specified serving time and flavor preference. The current 0.1 adapter is
-read-only to the grill. It cannot operate the grill, change any setting, turn on
-Super Smoke or Keep Warm, shut down, or implement automated closed-loop control.
-
-Do not treat the following roadmap as an existing MCP tool, deployment feature,
-standing approval, or license to submit physical device commands.
+The repository goal includes adjusting temperatures and settings to meet
+a user-specified serving time and flavor preference. The supervised one-shot
+trial code is implemented, but **disabled by default and not hardware verified**.
+See [supervised controls](SUPERVISED_CONTROLS.md). No unattended or closed-loop
+control is available. A source merge is not authorization for a physical action.
 
 ## Stage gates
 
 | Stage | Intended capability | Exit criteria |
 | --- | --- | --- |
-| 0 — current | Read account inventory, telemetry and local history | All mock/static tests pass; no device commands exposed |
+| 0 — current | Read account inventory, telemetry and local history | All mock/static tests pass; passive reads do not send device commands |
 | 1 — hardware read acceptance | Verified fresh, plausible measurements on an owned grill | Stable app comparison, real timestamps/gaps, documented read failures and disconnect behavior |
 | 2 — advisory planner | Predict time-to-target and recommend supervised manual adjustments | Backtests over independent observations, explicit uncertainty and stale-data handling; no write path |
 | 3 — supervised commands | Explicitly authorized, bounded adjustments during a specific cook | Separate design/PR, tested bounds/expiry/authorization/dry runs and supervised real-hardware approval |
@@ -33,12 +31,11 @@ standing approval, or license to submit physical device commands.
 - **Ignition:** no remote ignition capability or plan; physical start remains
   with the operator.
 
-These categories are descriptive only; no raw command codes or endpoints are
-published as runnable MCP methods in this release.
+Temperature, Super Smoke and Keep Warm have gated typed trial proposals. Probe/timer, shutdown and automatic control remain future-only; no arbitrary raw command tool.
 
-## Command interface requirements before implementation
+## Command interface requirements for future per-cook autonomy
 
-Future control tools must publish strict input schemas and bounded output types;
+Autonomous control tools would require strict input schemas and bounded output types;
 design separate approval for each new side-effect class. A cook session would
 need a specific grill, confirmed probe, user-provided desired finish time (with
 timezone), target food temperature, permitted setpoints, duration/expiry, and
