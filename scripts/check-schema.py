@@ -1,4 +1,8 @@
-"""Exercise the schema with two synthetic owners in an in-memory SQLite DB."""
+"""Execute D1-compatible SQL using a synthetic, ephemeral SQLite database.
+
+Inputs: ordered migration files. Output: assertion-based pass/fail and one
+summary line. Nothing is written to a production database, and no network is used.
+"""
 
 import json
 import sqlite3
@@ -6,14 +10,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 with sqlite3.connect(":memory:") as db:
+    # Apply the same ordered migration files to a fresh in-memory database.
     for path in sorted((ROOT / "drizzle").glob("*.sql")):
         db.executescript(path.read_text(encoding="utf-8"))
 
+    # Verify both expected tables exist before testing query semantics.
     tables = db.execute(
         "SELECT name FROM sqlite_master WHERE type='table'"
     ).fetchall()
     assert {"connections", "samples"}.issubset({row[0] for row in tables})
 
+    # Insert two fake owners and exercise the single-owner UPSERT.
     db.execute("INSERT INTO connections VALUES(?,?,?)", ("owner-a", "cipher-a", "t0"))
     db.execute("INSERT INTO connections VALUES(?,?,?)", ("owner-b", "cipher-b", "t0"))
     db.execute(
@@ -31,6 +38,7 @@ with sqlite3.connect(":memory:") as db:
         ("owner-b",),
     ).fetchone() == ("cipher-b",)
 
+    # Same grill ID under two test owners demonstrates the owner filter.
     for owner, timestamp, degrees in [
         ("owner-a", "2026-01-01T01:00:00Z", 50),
         ("owner-b", "2026-01-01T01:00:00Z", 100),
@@ -40,6 +48,7 @@ with sqlite3.connect(":memory:") as db:
             "INSERT INTO samples(user_id,grill_id,observed_at,payload) VALUES(?,?,?,?)",
             (owner, "same-grill-id", timestamp, json.dumps({"probe_f": degrees})),
         )
+    # Read newest-first; assert that another owner’s sample is excluded.
     rows = db.execute(
         "SELECT payload FROM samples WHERE user_id=? AND grill_id=? AND observed_at>=? "
         "ORDER BY observed_at DESC LIMIT 600",
@@ -47,6 +56,7 @@ with sqlite3.connect(":memory:") as db:
     ).fetchall()
     assert [json.loads(row[0])["probe_f"] for row in rows] == [70, 50]
 
+    # Disconnect removes only the selected owner’s connection, retaining history.
     db.execute("DELETE FROM connections WHERE user_id=?", ("owner-a",))
     assert db.execute("SELECT count(*) FROM samples WHERE user_id=?", ("owner-a",)).fetchone() == (2,)
     assert db.execute("SELECT count(*) FROM connections WHERE user_id=?", ("owner-b",)).fetchone() == (1,)

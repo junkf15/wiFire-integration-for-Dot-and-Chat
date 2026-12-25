@@ -1,20 +1,20 @@
 {
-  "name": "wifire-cook-monitor",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "build": "bash scripts/build.sh",
-    "validate": "node scripts/validate-artifact.mjs",
-    "test": "node --test tests/*.test.mjs",
-    "lint": "eslint --max-warnings 0 . && node scripts/lint-config.mjs && bash -n scripts/build.sh && bash -n scripts/check-source.sh && python3 -c \"import ast,pathlib; ast.parse(pathlib.Path('scripts/check-schema.py').read_text())\"",
-    "grep": "bash scripts/check-source.sh",
-    "check:schema": "python3 scripts/check-schema.py"
-  },
-  "version": "0.1.0",
-  "devDependencies": {
-    "@eslint/js": "10.0.1",
-    "eslint": "10.17.0",
-    "globals": "17.15.1",
-    "js-yaml": "4.1.1"
-  }
+    "name": "wifire-cook-monitor",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "build": "bash scripts/build.sh",
+        "validate": "node scripts/validate-artifact.mjs",
+        "test": "node --test tests/*.test.mjs",
+        "lint": "eslint --max-warnings 0 . && node scripts/lint-config.mjs && bash -n scripts/build.sh && bash -n scripts/check-source.sh && python3 -c \"import ast,pathlib; ast.parse(pathlib.Path('scripts/check-schema.py').read_text())\"",
+        "grep": "bash scripts/check-source.sh",
+        "check:schema": "python3 scripts/check-schema.py"
+    },
+    "version": "0.1.0",
+    "devDependencies": {
+        "@eslint/js": "10.0.1",
+        "eslint": "10.17.0",
+        "globals": "17.15.1",
+        "js-yaml": "4.1.1"
+    }
 }

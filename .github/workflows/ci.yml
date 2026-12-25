@@ -1,34 +1,38 @@
+# CI inputs: every push/PR (or manual dispatch) plus the locked repository files.
+# Output: per-step pass/fail in GitHub Actions. An approval/merge is never automated.
 name: Validate WiFIRE adapter
 on:
-  push:
-  pull_request:
-  workflow_dispatch:
+    push:
+    pull_request:
+    workflow_dispatch:
+# The job reads source and checks it; no write, credential, deploy or merge capability.
 permissions:
-  contents: read
+    contents: read
+# New commits supersede older runs on the same ref.
 concurrency:
-  group: wifire-ci-${{ github.ref }}
-  cancel-in-progress: true
+    group: wifire-ci-${{ github.ref }}
+    cancel-in-progress: true
 jobs:
-  checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - name: Install pinned lint dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Lint JavaScript, embedded UI, JSON, YAML and shell
-        run: npm run lint
-      - name: Check read-only boundaries and obvious sensitive values (grep)
-        run: npm run grep
-      - name: Unit and negative regression tests
-        run: npm test
-      - name: Verify SQL migrations and data isolation
-        run: npm run check:schema
-      - name: Build and validate Worker artifact
-        run: |
-          npm run build
-          npm run validate
+    checks:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "22"
+                  cache: npm
+            - name: Install pinned lint dependencies
+              run: npm ci --ignore-scripts --no-audit --no-fund
+            - name: Lint JavaScript, embedded UI, JSON, YAML and shell
+              run: npm run lint
+            - name: Check read-only boundaries and obvious sensitive values (grep)
+              run: npm run grep
+            - name: Unit and negative regression tests
+              run: npm test
+            - name: Verify SQL migrations and data isolation
+              run: npm run check:schema
+            - name: Build and validate Worker artifact
+              run: |
+                  npm run build
+                  npm run validate

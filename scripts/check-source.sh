@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Targeted grep gates for this read-only release. Not a general-purpose secret scanner.
+# Input: optional fixture root, otherwise repo root. Output: pass/fail labels and exit code.
+# Does not echo matched strings; this minimizes exposure of possible credentials.
 set -euo pipefail
 root=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 cd "$root"
 test -s worker/index.js
 test -s .openai/hosting.json
 
+# Input: label, extended regular expression, one or more filenames.
+# Output: 0 only when no match is found; distinguishes a grep error from a clean scan.
 reject_matches() {
   local label=$1 pattern=$2
   shift 2

@@ -5,243 +5,1133 @@
  * The upstream auth, subscribed MQTT topic and sensor fields were adapted
  * from custom_components/traeger/traeger.py and sensor.py. No commands are exposed.
  */
+// ---------------------------------------------------------------------------
+// 1. SERVICE CONSTANTS, RESPONSE HELPERS AND SENSOR PRIMITIVES
+// ---------------------------------------------------------------------------
+// These are the fixed unofficial service endpoints and PUBLIC Cognito client
+// identifier taken from the pinned upstream project. CLIENT_ID is not a secret.
+// No user credential, refresh token, grill ID or private deployment belongs here.
 const API = "https://mobile-iot-api.iot.traegergrills.io";
 const COGNITO = "https://cognito-idp.us-west-2.amazonaws.com/";
 const CLIENT_ID = "4id473dsrcq4kevlgrikukqn2a";
-const enc = new TextEncoder(), dec = new TextDecoder();
-const json = (obj, status=200) => new Response(JSON.stringify(obj), {
-  status, headers: {"content-type":"application/json;charset=utf-8","cache-control":"no-store"}
-});
+// Shared UTF-8 encoder and decoder for MQTT string fields and encryption payloads.
+const enc = new TextEncoder(),
+    dec = new TextDecoder();
+/**
+ * Build a JSON HTTP response that browsers and intermediaries must not cache.
+ *
+ * @param {unknown} obj - JSON-serializable response payload.
+ * @param {number} [status=200] - HTTP status code.
+ * @returns {Response} UTF-8 JSON response with no-store cache policy.
+ */
+const json = (obj, status = 200) =>
+    new Response(JSON.stringify(obj), {
+        status,
+        headers: { "content-type": "application/json;charset=utf-8", "cache-control": "no-store" },
+    });
+/**
+ * Marker for intentionally sanitized error messages safe to expose to the authenticated client.
+ *
+ * @returns {PublicError} Error instance; never wrap an external raw response.
+ */
 class PublicError extends Error {}
+/**
+ * Construct a controlled, human-readable exception.
+ *
+ * @param {string} message - Literal or sanitized public error text.
+ * @returns {PublicError} Error safe for a tool response.
+ */
 const safeError = (message) => new PublicError(message);
-const publicMessage = (e) => e instanceof PublicError ? e.message : "Integration failed; no credential details are exposed.";
-const uid = r => r.headers.get("oai-authenticated-user-id");
-const b64 = a => btoa(String.fromCharCode(...a));
-const unb64 = s => Uint8Array.from(atob(s), ch=>ch.charCodeAt(0));
+/**
+ * Convert an exception to public text without leaking arbitrary upstream, database or credential details.
+ *
+ * @param {unknown} e - Thrown value.
+ * @returns {string} Known safe message, otherwise a generic error.
+ */
+const publicMessage = (e) =>
+    e instanceof PublicError ? e.message : "Integration failed; no credential details are exposed.";
+/**
+ * Read the authenticated Sites owner identifier from the trusted ingress header.
+ *
+ * @param {Request} r - Request received from the authenticated gateway.
+ * @returns {string|null} Stable site-scoped owner ID, or null.
+ * Do not trust this header on a server exposed directly without the Sites gateway.
+ */
+const uid = (r) => r.headers.get("oai-authenticated-user-id");
+/**
+ * Encode binary data as Base64 for storage.
+ *
+ * @param {Uint8Array} a - Binary bytes.
+ * @returns {string} Base64 representation (encoding only, not encryption).
+ */
+const b64 = (a) => btoa(String.fromCharCode(...a));
+/**
+ * Decode a Base64 string to bytes.
+ *
+ * @param {string} s - Base64 data.
+ * @returns {Uint8Array} Decoded bytes; invalid encoding throws.
+ */
+const unb64 = (s) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
+/**
+ * Read the Worker clock.
+ *
+ * @returns {string} UTC ISO-8601 timestamp; this is not the grill device clock.
+ */
 const nowISO = () => new Date().toISOString();
-const number = v => (typeof v==="number" || (typeof v==="string" && v.trim()!=="")) && Number.isFinite(Number(v)) ? Number(v) : null;
-const inRange = (v,a,b) => v!==null && v>=a && v<=b ? v:null;
-const active = v => v===true || v===1 || v==="1";
-const modes = {2:"Sleeping",3:"Idle",4:"Igniting",5:"Preheating",6:"Manual Cook",7:"Custom Cook",8:"Cool Down",9:"Shutdown",99:"Offline"};
-async function requestJson(url, options={}, fetcher=fetch) {
-  let response;
-  try { response = await fetcher(url, {...options, redirect:"error",signal:AbortSignal.timeout(9000)}); }
-  catch { throw safeError("Traeger cloud connection failed or timed out."); }
-  if (!response.ok) throw safeError("Traeger cloud returned HTTP "+response.status+". Check connection or try again later.");
-  try { return await response.json(); } catch { throw safeError("Traeger returned unreadable data."); }
-}
-async function cognito(authFlow, params, fetcher=fetch) {
-  const result=await requestJson(COGNITO,{
-    method:"POST",
-    headers:{"content-type":"application/x-amz-json-1.1","x-amz-target":"AWSCognitoIdentityProviderService.InitiateAuth","x-amz-date":new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z")},
-    body:JSON.stringify({AuthParameters:params,AuthFlow:authFlow,ClientId:CLIENT_ID}),
-  },fetcher);
-  if (result.ChallengeName) throw safeError("Traeger requires an additional sign-in challenge. This prototype does not support it.");
-  const a=result.AuthenticationResult;
-  if (typeof a?.IdToken!=="string" || !a.IdToken || !Number.isFinite(Number(a.ExpiresIn)) || Number(a.ExpiresIn)<=0) throw safeError("Traeger authentication was not confirmed.");
-  return {idToken:a.IdToken,refreshToken:a.RefreshToken??params.REFRESH_TOKEN,expiresAt:Date.now()+Number(a.ExpiresIn)*1000};
-}
-async function key(env) {
-  if (!env.AUTH_ENCRYPTION_KEY) throw safeError("Connection encryption is not configured.");
-  return crypto.subtle.importKey("raw",unb64(env.AUTH_ENCRYPTION_KEY),{name:"AES-GCM"},false,["encrypt","decrypt"]);
-}
-async function seal(auth, owner, env) {
-  const iv=crypto.getRandomValues(new Uint8Array(12));
-  const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:enc.encode(owner)},await key(env),enc.encode(JSON.stringify(auth)));
-  return b64(iv)+"."+b64(new Uint8Array(cipher));
-}
-async function unseal(s,owner,env) {
-  const [iv,cipher]=s.split(".");
-  try {
-    const data=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(iv),additionalData:enc.encode(owner)},await key(env),unb64(cipher));
-    return JSON.parse(dec.decode(data));
-  } catch { throw safeError("Connection credentials could not be decrypted. Reconnect from the private page."); }
-}
-async function saveAuth(auth,owner,env) {
-  if(!env.DB) throw safeError("Cook database is unavailable.");
-  if(!auth.refreshToken) throw safeError("Traeger did not issue a refresh token; durable connection was not established.");
-  const ciphertext=await seal(auth,owner,env);
-  await env.DB.prepare("INSERT INTO connections(user_id,encrypted_auth,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET encrypted_auth=excluded.encrypted_auth,updated_at=excluded.updated_at")
-    .bind(owner,ciphertext,nowISO()).run();
-}
-async function getAuth(owner,env,fetcher=fetch) {
-  const row=await env.DB.prepare("SELECT encrypted_auth FROM connections WHERE user_id=?").bind(owner).first();
-  if(!row) throw safeError("Not connected. Connect your own Traeger account on the private WiFIRE page.");
-  let a=await unseal(row.encrypted_auth,owner,env);
-  if(a.expiresAt<Date.now()+90000){
-    a=await cognito("REFRESH_TOKEN_AUTH",{REFRESH_TOKEN:a.refreshToken},fetcher);
-    await saveAuth(a,owner,env);
-  }
-  return a;
-}
-async function listGrills(auth,fetcher=fetch) {
-  const r=await requestJson(API+"/users/self",{headers:{authorization:"Bearer "+auth.idToken}},fetcher);
-  if(!Array.isArray(r.things)) throw safeError("Traeger did not return a grill list.");
-  return r.things.filter(x=>typeof x?.thingName==="string" && /^[\w.-]{1,128}$/.test(x.thingName))
-    .map(x=>({grill_id:x.thingName,name:String(x.friendlyName??"Traeger grill").slice(0,100)}));
-}
-function validSignedURL(raw) {
-  let u;try{u=new URL(raw)}catch{throw safeError("Invalid MQTT connection URL.");}
-  // AWS IoT regional hostname only; do not forward a signed URL elsewhere.
-  if(u.protocol!=="wss:" || !/^[a-z0-9-]+\.iot\.us-west-2\.amazonaws\.com$/i.test(u.hostname) ||
-      (u.port && u.port!=="443") || u.username || u.password || u.hash || u.pathname!=="/mqtt")
-    throw safeError("Unexpected WiFIRE MQTT endpoint; connection stopped.");
-  return u;
-}
-function combine(...arrs) {
-  const out=new Uint8Array(arrs.reduce((n,a)=>n+a.length,0));let i=0;
-  for(const a of arrs){out.set(a,i);i+=a.length;}return out;
-}
-function field(s){const a=enc.encode(s);if(a.length>65535)throw safeError("MQTT field too long.");return combine(Uint8Array.of(a.length>>8,a.length&255),a);}
-function varlen(n){let out=[];do{let b=n%128;n=Math.floor(n/128);out.push(b+(n?128:0));}while(n);return Uint8Array.from(out);}
-function packet(type,body){return combine(Uint8Array.of(type),varlen(body.length),body);}
-function connectPacket(id){return packet(0x10,combine(field("MQTT"),Uint8Array.of(4,2,0,30),field(id)));}
-function subscribePacket(topic){return packet(0x82,combine(Uint8Array.of(0,1),field(topic),Uint8Array.of(1)));}
-function splitFrames(buffer){
-  let i=0,frames=[];
-  while(i<buffer.length){
-    let start=i,type=buffer[i++],mul=1,len=0,n=0,b;
-    do{if(i>=buffer.length)return {frames,rest:buffer.slice(start)};b=buffer[i++];len+=(b&127)*mul;mul*=128;if(++n>4)throw safeError("Malformed MQTT frame.");}while(b&128);
-    if(len>1024*1024)throw safeError("MQTT frame exceeds limit.");
-    if(i+len>buffer.length)return {frames,rest:buffer.slice(start)};
-    frames.push({type,body:buffer.slice(i,i+len)});i+=len;
-  }
-  return {frames,rest:new Uint8Array()};
-}
-function decodePublish(frame){
-  const a=frame.body;if(a.length<2)throw safeError("Short MQTT publish.");
-  const n=a[0]*256+a[1];let pos=2+n;
-  if(pos>a.length)throw safeError("Invalid MQTT topic.");
-  const topic=dec.decode(a.slice(2,pos));const qos=(frame.type>>1)&3;
-  let packetId=null;if(qos>0){if(pos+2>a.length)throw safeError("Invalid MQTT packet id.");packetId=a.slice(pos,pos+2);pos+=2;}
-  return {topic,qos,packetId,payload:a.slice(pos),retained:Boolean(frame.type&1)};
-}
-async function nextState(auth,grill,fetcher=fetch) {
-  const credentials=await requestJson(API+"/mqtt-connections",{method:"POST",headers:{authorization:"Bearer "+auth.idToken,"content-type":"application/json"},body:"{}"},fetcher);
-  const url=validSignedURL(credentials.signedUrl);
-  url.protocol="https:";
-  let response;
-  try{response=await fetcher(url.toString(),{headers:{Upgrade:"websocket","Sec-WebSocket-Protocol":"mqtt"},redirect:"error",signal:AbortSignal.timeout(8000)});}
-  catch{throw safeError("WiFIRE WebSocket connection failed.");}
-  const ws=response.webSocket;if(!ws)throw safeError("WiFIRE MQTT WebSocket is unavailable in this host or service.");
-  const topic="prod/thing/update/"+grill;
-  let buffer=new Uint8Array(),done=false,timer;
-  return new Promise((resolve,reject)=>{
-    function finish(err,result){if(done)return;done=true;clearTimeout(timer);try{ws.close(1000,"finished");}catch{};err?reject(err):resolve(result);}
-    let chain=Promise.resolve();
-    ws.addEventListener("message",ev=>{chain=chain.then(async()=>{
-      if(done)return;
-      const data=typeof ev.data==="string"?enc.encode(ev.data):ev.data instanceof ArrayBuffer?new Uint8Array(ev.data):new Uint8Array(await ev.data.arrayBuffer());
-      buffer=combine(buffer,data);const parsed=splitFrames(buffer);buffer=parsed.rest;
-      for(const f of parsed.frames){
-        const t=f.type>>4;
-        if(t===2){if(f.body.length!==2||f.body[1]!==0)throw safeError("WiFIRE MQTT authentication rejected.");ws.send(subscribePacket(topic));}
-        else if(t===9){if(f.body.length<3||f.body[2]===128)throw safeError("WiFIRE subscription rejected.");}
-        else if(t===3){
-          const p=decodePublish(f);
-          if(p.qos===1)ws.send(packet(0x40,p.packetId));
-          // Ignore retained frames: arrival time alone does not make retained data live.
-          if(p.topic!==topic||p.retained)continue;
-          let state;try{state=JSON.parse(dec.decode(p.payload));}catch{continue;}
-          if(state?.status && typeof state.status==="object")return finish(null,state);
-        }
-      }
-    }).catch(()=>finish(safeError("WiFIRE MQTT data could not be decoded.")));});
-    ws.addEventListener("close",()=>finish(safeError("WiFIRE MQTT closed before a live reading arrived.")));
-    ws.addEventListener("error",()=>finish(safeError("WiFIRE MQTT connection error.")));
-    timer=setTimeout(()=>finish(safeError("No fresh WiFIRE message arrived. Grill may be offline or passive telemetry unavailable; use the Traeger app.")),16000);
-    try{ws.accept();ws.send(connectPacket("cook-monitor-"+crypto.randomUUID().slice(0,12)));}catch{finish(safeError("WiFIRE MQTT handshake failed."));}
-  });
-}
-function normalizeState(state,grill,ts=nowISO()){
-  const s=state.status??{},units=number(s.units)===0?"C":number(s.units)===1?"F":null;
-  const toF=v=>{const n=number(v);return n===null||units===null?null:Math.round((units==="C"?n*1.8+32:n)*10)/10;};
-  const connected=active(s.connected),code=number(s.system_status);
-  const probes=(Array.isArray(s.acc)?s.acc:[]).filter(a=>a?.type==="probe"||a?.btprobe).flatMap(a=>{
-    const channel=a.channel??a.uuid;const p=a.probe??a.btprobe;
-    if(typeof channel!=="string"||!p)return [];
-    const online=connected&&active(a.con);
-    return [{channel:channel.slice(0,100),connected:online,temperature_f:online?inRange(toF(p.get_temp),-40,650):null,target_f:online?inRange(toF(p.set_temp),32,300):null}];
-  });
-  return {grill_id:grill.grill_id,name:grill.name,received_at:ts,connected,mode:modes[code]??"Unknown",reported_units:units,
-    grill_f:connected?inRange(toF(s.grill),-40,750):null,setpoint_f:connected?inRange(toF(s.set),32,750):null,
-    pellets_pct:connected&&active(state.features?.pellet_sensor_connected)?inRange(number(s.pellet_level),0,100):null,probes};
-}
-async function capture(owner,env,grillId,fetcher=fetch) {
-  const auth=await getAuth(owner,env,fetcher),grills=await listGrills(auth,fetcher);
-  let grill=grillId?grills.find(g=>g.grill_id===grillId):grills.length===1?grills[0]:null;
-  if(!grill)throw safeError("Choose a grill ID from list_grills (or connect a grill first).");
-  const s=normalizeState(await nextState(auth,grill.grill_id,fetcher),grill);
-  if(s.connected)await env.DB.prepare("INSERT INTO samples(user_id,grill_id,observed_at,payload) VALUES(?,?,?,?)").bind(owner,grill.grill_id,s.received_at,JSON.stringify(s)).run();
-  return s;
-}
-const tools=[
-  {name:"list_grills",description:"List the authenticated owner's Traeger grills. No control commands.",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:true}},
-  {name:"get_live_snapshot",description:"Attempt fresh live WiFIRE telemetry via passive MQTT; record a successful sample in the cook log. Never changes grill settings. Timeout means no confirmed live reading.",inputSchema:{type:"object",properties:{grill_id:{type:"string",description:"ID from list_grills; omit when only one grill"}},additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false}},
-  {name:"get_cook_history",description:"Retrieve recorded telemetry for a grill within the given lookback window. Only sampled readings, not continuous monitoring.",inputSchema:{type:"object",properties:{grill_id:{type:"string"},hours:{type:"integer",minimum:1,maximum:168,default:12}},required:["grill_id"],additionalProperties:false},annotations:{readOnlyHint:true}},
-  {name:"connection_status",description:"Check whether private encrypted Traeger sign-in has been configured, without returning credentials.",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:true}}
-];
-async function executeTool(name,args,owner,env){
-  if(!owner)throw safeError("Authentication required.");
-  switch(name){
-    case "connection_status":return {configured:!!(await env.DB.prepare("SELECT 1 FROM connections WHERE user_id=?").bind(owner).first()),grill_control:"disabled",live_verified:false};
-    case "list_grills":return {grills:await listGrills(await getAuth(owner,env))};
-    case "get_live_snapshot":return capture(owner,env,args.grill_id);
-    case "get_cook_history":{
-      if(typeof args.grill_id!=="string"||!args.grill_id)throw safeError("Grill ID required.");
-      const hours=Number.isInteger(args.hours)?Math.min(168,Math.max(1,args.hours)):12;
-      const after=new Date(Date.now()-hours*3600000).toISOString();
-      const rows=await env.DB.prepare("SELECT payload FROM samples WHERE user_id=? AND grill_id=? AND observed_at>=? ORDER BY observed_at DESC LIMIT 600").bind(owner,args.grill_id,after).all();
-      return {samples:rows.results.reverse().map(r=>JSON.parse(r.payload)),note:"Sampled readings only; gaps and no data are not evidence of grill status."};
+/**
+ * Normalize finite numeric inputs, while preserving missing, blank and invalid data as null.
+ *
+ * @param {unknown} v - Raw upstream value.
+ * @returns {number|null} Finite number or null.
+ */
+const number = (v) =>
+    (typeof v === "number" || (typeof v === "string" && v.trim() !== "")) &&
+    Number.isFinite(Number(v))
+        ? Number(v)
+        : null;
+/**
+ * Reject missing or implausible numeric observations using inclusive limits.
+ *
+ * @param {number|null} v - Candidate measurement.
+ * @param {number} a - Minimum allowed.
+ * @param {number} b - Maximum allowed.
+ * @returns {number|null} Unchanged value if valid, otherwise null.
+ */
+const inRange = (v, a, b) => (v !== null && v >= a && v <= b ? v : null);
+/**
+ * Interpret only the known positive boolean/numeric encodings used by the upstream integration.
+ *
+ * @param {unknown} v - Connection or capability flag.
+ * @returns {boolean} True only for true, 1 or "1".
+ */
+const active = (v) => v === true || v === 1 || v === "1";
+// Upstream status-code dictionary; missing/unrecognized codes are reported as "Unknown".
+// These are observations, not commands and not proof that a grill can be controlled.
+const modes = {
+    2: "Sleeping",
+    3: "Idle",
+    4: "Igniting",
+    5: "Preheating",
+    6: "Manual Cook",
+    7: "Custom Cook",
+    8: "Cool Down",
+    9: "Shutdown",
+    99: "Offline",
+};
+// ---------------------------------------------------------------------------
+// 2. TRAEGER AUTHENTICATION, ENCRYPTED OWNER CONNECTION AND ACCOUNT DISCOVERY
+// ---------------------------------------------------------------------------
+/**
+ * Perform a bounded JSON fetch against a caller-selected, fixed upstream service endpoint.
+ * This helper intentionally does not return or log raw error bodies.
+ *
+ * @param {string} url - Upstream HTTPS URL.
+ * @param {RequestInit} [options={}] - Method, headers and request body.
+ * @param {Function} [fetcher=fetch] - Real fetch or injected test fixture.
+ * @returns {Promise<unknown>} Parsed response JSON.
+ * Rejects redirects, non-success HTTP, malformed JSON and requests exceeding nine seconds.
+ */
+async function requestJson(url, options = {}, fetcher = fetch) {
+    // Enforce redirect and time bounds even when callers provide request options.
+    let response;
+    try {
+        response = await fetcher(url, {
+            ...options,
+            redirect: "error",
+            signal: AbortSignal.timeout(9000),
+        });
+    } catch {
+        throw safeError("Traeger cloud connection failed or timed out.");
     }
-    default:throw safeError("Unsupported tool.");
-  }
+    if (!response.ok)
+        throw safeError(
+            "Traeger cloud returned HTTP " +
+                response.status +
+                ". Check connection or try again later.",
+        );
+    try {
+        return await response.json();
+    } catch {
+        throw safeError("Traeger returned unreadable data.");
+    }
 }
-async function mcp(request,env){
-  let p;try{p=await request.json();}catch{return json({jsonrpc:"2.0",id:null,error:{code:-32700,message:"Parse error"}},400);}
-  if(!p || typeof p!=="object" || Array.isArray(p) || p.jsonrpc!=="2.0" || typeof p.method!=="string")return json({jsonrpc:"2.0",id:null,error:{code:-32600,message:"Invalid request"}},400);
-  const id=p.id??null,respond=result=>json({jsonrpc:"2.0",id,result});
-  switch(p.method){
-    case "server/discover":return respond({supportedVersions:["2026-07-28"],capabilities:{tools:{}}});
-    case "initialize":return respond({protocolVersion:"2026-07-28",capabilities:{tools:{}},serverInfo:{name:"WiFIRE Cook Monitor",version:"0.1.0"}});
-    case "notifications/initialized":return new Response(null,{status:202});
-    case "tools/list":return respond({tools});
-    case "tools/call":
-      try{const result=await executeTool(p.params?.name,p.params?.arguments??{},uid(request),env);return respond({content:[{type:"text",text:JSON.stringify(result)}],isError:false});}
-      catch(e){return respond({content:[{type:"text",text:publicMessage(e)}],isError:true});}
-    default:return json({jsonrpc:"2.0",id,error:{code:-32601,message:"Method not found"}});
-  }
+/**
+ * Exchange the owner-provided sign-in parameters or a stored refresh token at the upstream Cognito endpoint.
+ *
+ * @param {string} authFlow - USER_PASSWORD_AUTH or REFRESH_TOKEN_AUTH.
+ * @param {object} params - Authentication parameters, used only for this request.
+ * @param {Function} [fetcher=fetch] - Injectable HTTP transport.
+ * @returns {Promise<{idToken:string,refreshToken:string,expiresAt:number}>} Private token bundle and epoch-millisecond expiry.
+ * Never expose this bundle through MCP. MFA/other challenge flows are not implemented.
+ */
+async function cognito(authFlow, params, fetcher = fetch) {
+    // Cognito expects its InitiateAuth JSON protocol and the public app client ID.
+    const result = await requestJson(
+        COGNITO,
+        {
+            method: "POST",
+            headers: {
+                "content-type": "application/x-amz-json-1.1",
+                "x-amz-target": "AWSCognitoIdentityProviderService.InitiateAuth",
+                "x-amz-date": new Date()
+                    .toISOString()
+                    .replace(/[-:]/g, "")
+                    .replace(/\.\d{3}Z$/, "Z"),
+            },
+            body: JSON.stringify({
+                AuthParameters: params,
+                AuthFlow: authFlow,
+                ClientId: CLIENT_ID,
+            }),
+        },
+        fetcher,
+    );
+    // A challenge is a distinct authentication step, not a successful login.
+    if (result.ChallengeName)
+        throw safeError(
+            "Traeger requires an additional sign-in challenge. This prototype does not support it.",
+        );
+    // Validate token type and positive lifetime before any durable connection write.
+    const a = result.AuthenticationResult;
+    if (
+        typeof a?.IdToken !== "string" ||
+        !a.IdToken ||
+        !Number.isFinite(Number(a.ExpiresIn)) ||
+        Number(a.ExpiresIn) <= 0
+    )
+        throw safeError("Traeger authentication was not confirmed.");
+    return {
+        idToken: a.IdToken,
+        refreshToken: a.RefreshToken ?? params.REFRESH_TOKEN,
+        expiresAt: Date.now() + Number(a.ExpiresIn) * 1000,
+    };
 }
-const page=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WiFIRE Cook Monitor</title>
-<style>body{font:16px system-ui;background:#f6f4ef;color:#252522;margin:0}main{max-width:650px;margin:7vh auto;padding:24px}h1{font-size:2.7rem;line-height:1.05}section{background:white;padding:24px;border:1px solid #ddd4c6;border-radius:15px}input,button{font:inherit;padding:12px;margin:8px 0;box-sizing:border-box}input{width:100%;border:1px solid #999;border-radius:7px}button{background:#a84320;color:white;border:0;border-radius:7px;cursor:pointer}small{line-height:1.6}#out{white-space:pre-wrap;overflow-wrap:anywhere}label{display:block;font-weight:600}</style></head><body><main><p>PRIVATE CONNECTION · BETA</p><h1>WiFIRE Cook Monitor</h1><p>Link your own Traeger account to let ChatGPT read fresh grill and probe temperatures and record samples. No grill controls are enabled.</p>
-<section><h2>Connect Traeger</h2><p>This is an independent, unofficial integration, not a Traeger sign-in website. Credentials are forwarded to Traeger's AWS Cognito sign-in endpoint; your password is not stored. An encrypted refresh token is retained for subsequent readings. MFA challenges are not supported in this prototype.</p>
-<form id="connect"><label>Traeger account email<input name="username" type="email" autocomplete="username" required></label><label>Traeger password<input name="password" type="password" autocomplete="current-password" required></label><button>Connect my account</button></form><button id="status">Check connection</button> <button id="disconnect">Disconnect</button><p id="out" role="status"></p></section><p><small>Keep Traeger’s own alerts active and supervise the grill. This app does not certify temperatures or continuously monitor by itself. On disconnect, stored sign-in tokens are removed; previously recorded temperature samples remain private.</small></p></main>
-<script>
-const out=document.querySelector('#out'),form=document.querySelector('#connect');
-async function api(path,body){out.textContent='Working…';try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body??{})});const j=await r.json();out.textContent=JSON.stringify(j,null,2);}catch{out.textContent='Connection request failed.'}}
-form.addEventListener('submit',async e=>{e.preventDefault();const d=new FormData(form);const body={username:d.get('username'),password:d.get('password')};form.password.value='';await api('/connect',body);body.password='';});
-document.querySelector('#status').onclick=()=>api('/status');
-document.querySelector('#disconnect').onclick=()=>{if(confirm('Disconnect Traeger?'))api('/disconnect');};
-</script></body></html>`;
-async function browserAction(request,env,path){
-  const owner=uid(request);if(!owner)return json({error:"ChatGPT sign-in required."},401);
-  if(request.headers.get("origin")!==new URL(request.url).origin)return json({error:"Same-origin request required."},403);
-  try {
-    if(path==="/status")return json(await executeTool("connection_status",{},owner,env));
-    if(path==="/disconnect"){await env.DB.prepare("DELETE FROM connections WHERE user_id=?").bind(owner).run();return json({connected:false});}
-    const body=await request.json();
-    if(typeof body.username!=="string"||typeof body.password!=="string"||body.username.length>254||body.password.length>1024||!body.username||!body.password)return json({error:"Enter your Traeger credentials."},400);
-    const a=await cognito("USER_PASSWORD_AUTH",{USERNAME:body.username,PASSWORD:body.password});
-    const grills=await listGrills(a);
-    await saveAuth(a,owner,env);
-    return json({connected:true,grills,message:"Authentication confirmed; live telemetry still requires a successful read."});
-  }catch(e){return json({error:publicMessage(e)},400);}
+/**
+ * Import the Base64 runtime encryption key as a non-extractable AES-GCM key.
+ *
+ * @param {object} env - Sites runtime bindings; AUTH_ENCRYPTION_KEY is a native secret.
+ * @returns {Promise<CryptoKey>} Key restricted to encryption/decryption.
+ */
+async function key(env) {
+    if (!env.AUTH_ENCRYPTION_KEY) throw safeError("Connection encryption is not configured.");
+    return crypto.subtle.importKey(
+        "raw",
+        unb64(env.AUTH_ENCRYPTION_KEY),
+        { name: "AES-GCM" },
+        false,
+        ["encrypt", "decrypt"],
+    );
 }
-export {normalizeState,validSignedURL,connectPacket,subscribePacket,splitFrames,decodePublish,executeTool,cognito,listGrills,nextState,seal,unseal};
-export default {async fetch(request,env){
-  const {pathname}=new URL(request.url);
-  if(pathname==="/mcp"&&request.method==="POST")return mcp(request,env);
-  if(pathname==="/"&&request.method==="GET")return new Response(page,{headers:{"content-type":"text/html;charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","content-security-policy":"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'"}});
-  if(["/connect","/disconnect","/status"].includes(pathname)&&request.method==="POST")return browserAction(request,env,pathname);
-  return json({error:"Not found"},404);
-}};
+/**
+ * Encrypt a token bundle with a fresh 96-bit random IV and owner-specific authenticated data.
+ *
+ * @param {object} auth - Private ID/refresh token and expiry bundle.
+ * @param {string} owner - Verified site-scoped identity.
+ * @param {object} env - Runtime encryption key binding.
+ * @returns {Promise<string>} Base64 IV and authenticated ciphertext separated by a period.
+ * The owner identity is authenticated but not encrypted; it prevents copying a connection between owners.
+ */
+async function seal(auth, owner, env) {
+    // Random IV prevents repeated plaintext encryptions from sharing a nonce.
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv, additionalData: enc.encode(owner) },
+        await key(env),
+        enc.encode(JSON.stringify(auth)),
+    );
+    return b64(iv) + "." + b64(new Uint8Array(cipher));
+}
+/**
+ * Decrypt and authenticate a previously sealed bundle for the same owner.
+ *
+ * @param {string} s - Stored IV.ciphertext value.
+ * @param {string} owner - Verified site-scoped identity.
+ * @param {object} env - Runtime encryption key binding.
+ * @returns {Promise<object>} Private parsed token bundle.
+ * A changed owner, wrong key or corrupt ciphertext fails closed with a sanitized reconnect message.
+ */
+async function unseal(s, owner, env) {
+    const [iv, cipher] = s.split(".");
+    try {
+        const data = await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: unb64(iv), additionalData: enc.encode(owner) },
+            await key(env),
+            unb64(cipher),
+        );
+        return JSON.parse(dec.decode(data));
+    } catch {
+        throw safeError(
+            "Connection credentials could not be decrypted. Reconnect from the private page.",
+        );
+    }
+}
+/**
+ * Persist encrypted connection data for one owner; update an existing row rather than adding duplicate rows.
+ *
+ * @param {object} auth - Private token bundle, including refresh token.
+ * @param {string} owner - Verified site-scoped identity.
+ * @param {object} env - D1 DB and runtime secret bindings.
+ * @returns {Promise<void>} Completes after encrypted INSERT/UPDATE.
+ * No password is saved and parameter bindings keep values out of SQL syntax.
+ */
+async function saveAuth(auth, owner, env) {
+    if (!env.DB) throw safeError("Cook database is unavailable.");
+    if (!auth.refreshToken)
+        throw safeError(
+            "Traeger did not issue a refresh token; durable connection was not established.",
+        );
+    // Encrypt first; only ciphertext and owner/receipt metadata enter D1.
+    const ciphertext = await seal(auth, owner, env);
+    await env.DB.prepare(
+        "INSERT INTO connections(user_id,encrypted_auth,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET encrypted_auth=excluded.encrypted_auth,updated_at=excluded.updated_at",
+    )
+        .bind(owner, ciphertext, nowISO())
+        .run();
+}
+/**
+ * Load, decrypt and, if near expiry, refresh the authenticated owner connection.
+ *
+ * @param {string} owner - Verified site-scoped identity.
+ * @param {object} env - D1 DB and runtime secret bindings.
+ * @param {Function} [fetcher=fetch] - Injectable transport for refresh.
+ * @returns {Promise<object>} Private current token bundle.
+ * Refresh starts with less than 90 seconds remaining. A missing connection requires the private setup page.
+ */
+async function getAuth(owner, env, fetcher = fetch) {
+    const row = await env.DB.prepare("SELECT encrypted_auth FROM connections WHERE user_id=?")
+        .bind(owner)
+        .first();
+    if (!row)
+        throw safeError(
+            "Not connected. Connect your own Traeger account on the private WiFIRE page.",
+        );
+    // Tokens remain local to the Worker invocation, never part of a response.
+    let a = await unseal(row.encrypted_auth, owner, env);
+    if (a.expiresAt < Date.now() + 90000) {
+        a = await cognito("REFRESH_TOKEN_AUTH", { REFRESH_TOKEN: a.refreshToken }, fetcher);
+        await saveAuth(a, owner, env);
+    }
+    return a;
+}
+/**
+ * Query the current upstream account and reduce it to its valid grill identifiers and display names.
+ *
+ * @param {object} auth - Private current token bundle.
+ * @param {Function} [fetcher=fetch] - Injectable HTTP transport.
+ * @returns {Promise<Array<{grill_id:string,name:string}>>} Account-owned grill inventory.
+ * No other profile fields, raw upstream response or authentication data are returned.
+ */
+async function listGrills(auth, fetcher = fetch) {
+    const r = await requestJson(
+        API + "/users/self",
+        { headers: { authorization: "Bearer " + auth.idToken } },
+        fetcher,
+    );
+    if (!Array.isArray(r.things)) throw safeError("Traeger did not return a grill list.");
+    // Restrict the topic identifier alphabet and output only ID/display name.
+    return r.things
+        .filter((x) => typeof x?.thingName === "string" && /^[\w.-]{1,128}$/.test(x.thingName))
+        .map((x) => ({
+            grill_id: x.thingName,
+            name: String(x.friendlyName ?? "Traeger grill").slice(0, 100),
+        }));
+}
+// ---------------------------------------------------------------------------
+// 3. MQTT ENDPOINT VALIDATION AND BINARY WIRE FORMAT
+// ---------------------------------------------------------------------------
+// The upstream broker URL is short-lived and signed. Keep it in memory only;
+// never echo its query parameters or use it as a free-form caller-provided URL.
+/**
+ * Validate a provider-returned broker URL before opening a TLS WebSocket.
+ *
+ * @param {string} raw - Signed URL supplied by the WiFIRE service.
+ * @returns {URL} Parsed, allowlisted wss URL.
+ * Only regional AWS IoT hostname, /mqtt path, standard port and no user info or fragment. Failure stops the connection.
+ */
+function validSignedURL(raw) {
+    let u;
+    try {
+        u = new URL(raw);
+    } catch {
+        throw safeError("Invalid MQTT connection URL.");
+    }
+    // AWS IoT regional hostname only; do not forward a signed URL elsewhere.
+    if (
+        u.protocol !== "wss:" ||
+        !/^[a-z0-9-]+\.iot\.us-west-2\.amazonaws\.com$/i.test(u.hostname) ||
+        (u.port && u.port !== "443") ||
+        u.username ||
+        u.password ||
+        u.hash ||
+        u.pathname !== "/mqtt"
+    )
+        throw safeError("Unexpected WiFIRE MQTT endpoint; connection stopped.");
+    return u;
+}
+/**
+ * Allocate and concatenate byte arrays in their original order.
+ *
+ * @param {...Uint8Array} arrs - Protocol fragments.
+ * @returns {Uint8Array} Contiguous packet bytes.
+ */
+function combine(...arrs) {
+    const out = new Uint8Array(arrs.reduce((n, a) => n + a.length, 0));
+    let i = 0;
+    for (const a of arrs) {
+        out.set(a, i);
+        i += a.length;
+    }
+    return out;
+}
+/**
+ * Encode an MQTT UTF-8 string field with a two-byte big-endian length prefix.
+ *
+ * @param {string} s - Protocol name, client ID or topic.
+ * @returns {Uint8Array} Length-prefixed UTF-8 data.
+ * Length is measured in bytes and limited to 65,535.
+ */
+function field(s) {
+    const a = enc.encode(s);
+    if (a.length > 65535) throw safeError("MQTT field too long.");
+    return combine(Uint8Array.of(a.length >> 8, a.length & 255), a);
+}
+/**
+ * Encode MQTT remaining length using seven payload bits per byte and a continuation bit.
+ *
+ * @param {number} n - Nonnegative packet body length.
+ * @returns {Uint8Array} MQTT variable-length integer encoding.
+ */
+function varlen(n) {
+    let out = [];
+    do {
+        let b = n % 128;
+        n = Math.floor(n / 128);
+        out.push(b + (n ? 128 : 0));
+    } while (n);
+    return Uint8Array.from(out);
+}
+/**
+ * Assemble an MQTT fixed header, encoded remaining length and payload.
+ *
+ * @param {number} type - Packet type nibble plus required flags.
+ * @param {Uint8Array} body - Variable header and payload bytes.
+ * @returns {Uint8Array} Complete MQTT packet.
+ */
+function packet(type, body) {
+    return combine(Uint8Array.of(type), varlen(body.length), body);
+}
+/**
+ * Construct an MQTT 3.1.1 clean-session CONNECT with a 30-second keepalive.
+ *
+ * @param {string} id - Ephemeral unique client identifier.
+ * @returns {Uint8Array} CONNECT frame; no username/password in MQTT packet because URL is signed.
+ */
+function connectPacket(id) {
+    return packet(0x10, combine(field("MQTT"), Uint8Array.of(4, 2, 0, 30), field(id)));
+}
+/**
+ * Subscribe to one exact telemetry topic with packet identifier 1 and requested QoS 1.
+ *
+ * @param {string} topic - Account-owned grill telemetry topic.
+ * @returns {Uint8Array} SUBSCRIBE frame.
+ */
+function subscribePacket(topic) {
+    return packet(0x82, combine(Uint8Array.of(0, 1), field(topic), Uint8Array.of(1)));
+}
+/**
+ * Parse zero or more complete MQTT frames from an accumulated WebSocket buffer.
+ *
+ * @param {Uint8Array} buffer - Newly received plus previously incomplete bytes.
+ * @returns {object} frames (type/body) and rest (unconsumed partial bytes).
+ * Reject malformed variable lengths and declared payloads over 1 MiB instead of allocating unbounded frames.
+ */
+function splitFrames(buffer) {
+    let i = 0,
+        frames = [];
+    // Read each fixed header, then decode its remaining-length varint.
+    while (i < buffer.length) {
+        let start = i,
+            type = buffer[i++],
+            mul = 1,
+            len = 0,
+            n = 0,
+            b;
+        do {
+            if (i >= buffer.length) return { frames, rest: buffer.slice(start) };
+            b = buffer[i++];
+            len += (b & 127) * mul;
+            mul *= 128;
+            if (++n > 4) throw safeError("Malformed MQTT frame.");
+        } while (b & 128);
+        if (len > 1024 * 1024) throw safeError("MQTT frame exceeds limit.");
+        // A fragmented message is normal; keep it for the next WebSocket event.
+        if (i + len > buffer.length) return { frames, rest: buffer.slice(start) };
+        frames.push({ type, body: buffer.slice(i, i + len) });
+        i += len;
+    }
+    return { frames, rest: new Uint8Array() };
+}
+/**
+ * Decode MQTT PUBLISH metadata and isolate payload without interpreting its JSON.
+ *
+ * @param {object} frame - Parsed fixed-header type byte and body bytes.
+ * @returns {object} topic, qos, optional packetId bytes, payload bytes and retained flag.
+ * Throws on invalid length/topic/identifier; QoS 1 acknowledgement is handled by the receiver.
+ */
+function decodePublish(frame) {
+    const a = frame.body;
+    if (a.length < 2) throw safeError("Short MQTT publish.");
+    const n = a[0] * 256 + a[1];
+    let pos = 2 + n;
+    if (pos > a.length) throw safeError("Invalid MQTT topic.");
+    // PUBLISH topic length is explicit; QoS>0 adds a two-byte packet identifier.
+    const topic = dec.decode(a.slice(2, pos));
+    const qos = (frame.type >> 1) & 3;
+    let packetId = null;
+    if (qos > 0) {
+        if (pos + 2 > a.length) throw safeError("Invalid MQTT packet id.");
+        packetId = a.slice(pos, pos + 2);
+        pos += 2;
+    }
+    return { topic, qos, packetId, payload: a.slice(pos), retained: Boolean(frame.type & 1) };
+}
+// ---------------------------------------------------------------------------
+// 4. PASSIVE TELEMETRY SESSION
+// ---------------------------------------------------------------------------
+/**
+ * Open a short-lived, subscribe-only MQTT-over-WebSocket session and return the first non-retained state message for one grill.
+ *
+ * @param {object} auth - Private current ID token.
+ * @param {string} grill - Exact account-owned grill ID, validated by capture().
+ * @param {Function} [fetcher=fetch] - HTTP/WebSocket transport; tests use a mock.
+ * @returns {Promise<object>} Parsed upstream state object with status field.
+ * Times out if passive telemetry is absent. Non-retained arrival is not proof of device measurement time. No physical grill command is issued.
+ */
+async function nextState(auth, grill, fetcher = fetch) {
+    // Request a signed connection URL; this POST establishes transport, not a grill setting.
+    const credentials = await requestJson(
+        API + "/mqtt-connections",
+        {
+            method: "POST",
+            headers: {
+                authorization: "Bearer " + auth.idToken,
+                "content-type": "application/json",
+            },
+            body: "{}",
+        },
+        fetcher,
+    );
+    const url = validSignedURL(credentials.signedUrl);
+    // Workers uses an HTTPS upgrade request for outgoing WebSocket traffic.
+    url.protocol = "https:";
+    let response;
+    try {
+        response = await fetcher(url.toString(), {
+            headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": "mqtt" },
+            redirect: "error",
+            signal: AbortSignal.timeout(8000),
+        });
+    } catch {
+        throw safeError("WiFIRE WebSocket connection failed.");
+    }
+    const ws = response.webSocket;
+    if (!ws) throw safeError("WiFIRE MQTT WebSocket is unavailable in this host or service.");
+    const topic = "prod/thing/update/" + grill;
+    let buffer = new Uint8Array(),
+        done = false,
+        timer;
+    return new Promise((resolve, reject) => {
+        // Complete exactly once, cancel the deadline and close the transport.
+        function finish(err, result) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            try {
+                ws.close(1000, "finished");
+            } catch {}
+            err ? reject(err) : resolve(result);
+        }
+        // Serialize async message processing so partial buffers cannot race.
+        let chain = Promise.resolve();
+        ws.addEventListener("message", (ev) => {
+            chain = chain
+                .then(async () => {
+                    if (done) return;
+                    const data =
+                        typeof ev.data === "string"
+                            ? enc.encode(ev.data)
+                            : ev.data instanceof ArrayBuffer
+                              ? new Uint8Array(ev.data)
+                              : new Uint8Array(await ev.data.arrayBuffer());
+                    // Merge fragments, parse complete frames, and keep any incomplete suffix.
+                    buffer = combine(buffer, data);
+                    const parsed = splitFrames(buffer);
+                    buffer = parsed.rest;
+                    for (const f of parsed.frames) {
+                        const t = f.type >> 4;
+                        // CONNACK: subscribe only after a successful connection acknowledgement.
+                        if (t === 2) {
+                            if (f.body.length !== 2 || f.body[1] !== 0)
+                                throw safeError("WiFIRE MQTT authentication rejected.");
+                            ws.send(subscribePacket(topic));
+                            // SUBACK: reject authorization failure; otherwise wait for telemetry.
+                        } else if (t === 9) {
+                            if (f.body.length < 3 || f.body[2] === 128)
+                                throw safeError("WiFIRE subscription rejected.");
+                            // PUBLISH: acknowledge QoS 1 reception, not a device action.
+                        } else if (t === 3) {
+                            const p = decodePublish(f);
+                            if (p.qos === 1) ws.send(packet(0x40, p.packetId));
+                            // Ignore retained frames: arrival time alone does not make retained data live.
+                            if (p.topic !== topic || p.retained) continue;
+                            // Parse payload only for the intended live topic; skip malformed JSON.
+                            let state;
+                            try {
+                                state = JSON.parse(dec.decode(p.payload));
+                            } catch {
+                                continue;
+                            }
+                            if (state?.status && typeof state.status === "object")
+                                return finish(null, state);
+                        }
+                    }
+                })
+                .catch(() => finish(safeError("WiFIRE MQTT data could not be decoded.")));
+        });
+        ws.addEventListener("close", () =>
+            finish(safeError("WiFIRE MQTT closed before a live reading arrived.")),
+        );
+        ws.addEventListener("error", () => finish(safeError("WiFIRE MQTT connection error.")));
+        // No cached or synthetic temperature substituted if no message arrives in 16 seconds.
+        timer = setTimeout(
+            () =>
+                finish(
+                    safeError(
+                        "No fresh WiFIRE message arrived. Grill may be offline or passive telemetry unavailable; use the Traeger app.",
+                    ),
+                ),
+            16000,
+        );
+        try {
+            // Start WebSocket reception and MQTT clean-session handshake.
+            ws.accept();
+            ws.send(connectPacket("cook-monitor-" + crypto.randomUUID().slice(0, 12)));
+        } catch {
+            finish(safeError("WiFIRE MQTT handshake failed."));
+        }
+    });
+}
+// ---------------------------------------------------------------------------
+// 5. SENSOR NORMALIZATION AND SAMPLE STORAGE
+// ---------------------------------------------------------------------------
+/**
+ * Translate raw WiFIRE fields into a stable, minimal user-facing measurement schema.
+ *
+ * @param {object} state - Parsed upstream state containing status/features.
+ * @param {object} grill - Account inventory entry (grill_id/name).
+ * @param {string} [ts=nowISO()] - UTC receipt timestamp, injectable for fixtures.
+ * @returns {object} Snapshot with connection state, mode, Fahrenheit readings, optional hopper level and probe array.
+ * Unknown/disconnected/out-of-range values are null, never guessed. Numeric bounds are sanity filters, not safety limits.
+ */
+function normalizeState(state, grill, ts = nowISO()) {
+    const s = state.status ?? {},
+        units = number(s.units) === 0 ? "C" : number(s.units) === 1 ? "F" : null;
+    // Explicit units drive conversion. A missing units flag remains unknown.
+    const toF = (v) => {
+        const n = number(v);
+        return n === null || units === null
+            ? null
+            : Math.round((units === "C" ? n * 1.8 + 32 : n) * 10) / 10;
+    };
+    const connected = active(s.connected),
+        code = number(s.system_status);
+    // Normalize wired/BT accessories, require both grill and probe connection flags.
+    const probes = (Array.isArray(s.acc) ? s.acc : [])
+        .filter((a) => a?.type === "probe" || a?.btprobe)
+        .flatMap((a) => {
+            const channel = a.channel ?? a.uuid;
+            const p = a.probe ?? a.btprobe;
+            if (typeof channel !== "string" || !p) return [];
+            const online = connected && active(a.con);
+            return [
+                {
+                    channel: channel.slice(0, 100),
+                    connected: online,
+                    temperature_f: online ? inRange(toF(p.get_temp), -40, 650) : null,
+                    target_f: online ? inRange(toF(p.set_temp), 32, 300) : null,
+                },
+            ];
+        });
+    // Return a stable, minimal schema. Sensor capability is needed for pellet level.
+    return {
+        grill_id: grill.grill_id,
+        name: grill.name,
+        received_at: ts,
+        connected,
+        mode: modes[code] ?? "Unknown",
+        reported_units: units,
+        grill_f: connected ? inRange(toF(s.grill), -40, 750) : null,
+        setpoint_f: connected ? inRange(toF(s.set), 32, 750) : null,
+        pellets_pct:
+            connected && active(state.features?.pellet_sensor_connected)
+                ? inRange(number(s.pellet_level), 0, 100)
+                : null,
+        probes,
+    };
+}
+/**
+ * Authorize a grill choice against the current account, attempt a passive reading, normalize it and save a connected sample.
+ *
+ * @param {string} owner - Verified site-scoped identity.
+ * @param {object} env - D1 DB and runtime encryption key bindings.
+ * @param {string|undefined} grillId - Exact listed grill ID; omit only if exactly one exists.
+ * @param {Function} [fetcher=fetch] - Injectable upstream transport.
+ * @returns {Promise<object>} Normalized snapshot; disconnected observations are not persisted.
+ * Writes only to the owner-scoped telemetry log, never to the device.
+ */
+async function capture(owner, env, grillId, fetcher = fetch) {
+    // Re-fetch the owner’s inventory, rather than trusting an arbitrary argument.
+    const auth = await getAuth(owner, env, fetcher),
+        grills = await listGrills(auth, fetcher);
+    let grill = grillId
+        ? grills.find((g) => g.grill_id === grillId)
+        : grills.length === 1
+          ? grills[0]
+          : null;
+    if (!grill) throw safeError("Choose a grill ID from list_grills (or connect a grill first).");
+    const s = normalizeState(await nextState(auth, grill.grill_id, fetcher), grill);
+    // Log only connected observations; parameter-bind the owner and grill.
+    if (s.connected)
+        await env.DB.prepare(
+            "INSERT INTO samples(user_id,grill_id,observed_at,payload) VALUES(?,?,?,?)",
+        )
+            .bind(owner, grill.grill_id, s.received_at, JSON.stringify(s))
+            .run();
+    return s;
+}
+// ---------------------------------------------------------------------------
+// 6. MCP TOOL CATALOG AND INVOCATION
+// ---------------------------------------------------------------------------
+// Source-of-truth schemas returned by tools/list. See MCP.md and the machine-
+// readable contract for response examples, null semantics and side effects.
+// get_live_snapshot is not read-only with respect to the local sample database,
+// but it is read-only with respect to the physical grill.
+const tools = [
+    {
+        name: "list_grills",
+        description: "List the authenticated owner's Traeger grills. No control commands.",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: "get_live_snapshot",
+        description:
+            "Attempt fresh live WiFIRE telemetry via passive MQTT; record a successful sample in the cook log. Never changes grill settings. Timeout means no confirmed live reading.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                grill_id: {
+                    type: "string",
+                    description: "ID from list_grills; omit when only one grill",
+                },
+            },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    {
+        name: "get_cook_history",
+        description:
+            "Retrieve recorded telemetry for a grill within the given lookback window. Only sampled readings, not continuous monitoring.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                grill_id: { type: "string" },
+                hours: { type: "integer", minimum: 1, maximum: 168, default: 12 },
+            },
+            required: ["grill_id"],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true },
+    },
+    {
+        name: "connection_status",
+        description:
+            "Check whether private encrypted Traeger sign-in has been configured, without returning credentials.",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true },
+    },
+];
+/**
+ * Dispatch a supported tool only for a verified owner. Unsupported names fail closed.
+ *
+ * @param {string} name - Tool name from discovery.
+ * @param {object} args - Tool arguments.
+ * @param {string|null} owner - Authenticated site-scoped user ID.
+ * @param {object} env - Runtime bindings.
+ * @returns {Promise<object>} Tool-specific JSON data (see MCP.md).
+ * Connection status means a row exists; it does not assert valid tokens or a live grill. History is local samples only.
+ */
+async function executeTool(name, args, owner, env) {
+    if (!owner) throw safeError("Authentication required.");
+    switch (name) {
+        case "connection_status":
+            return {
+                configured: !!(await env.DB.prepare("SELECT 1 FROM connections WHERE user_id=?")
+                    .bind(owner)
+                    .first()),
+                grill_control: "disabled",
+                live_verified: false,
+            };
+        case "list_grills":
+            return { grills: await listGrills(await getAuth(owner, env)) };
+        case "get_live_snapshot":
+            return capture(owner, env, args.grill_id);
+        case "get_cook_history": {
+            if (typeof args.grill_id !== "string" || !args.grill_id)
+                throw safeError("Grill ID required.");
+            // Clamp integer lookback to 1–168 hours; omitted/noninteger becomes 12.
+            const hours = Number.isInteger(args.hours)
+                ? Math.min(168, Math.max(1, args.hours))
+                : 12;
+            const after = new Date(Date.now() - hours * 3600000).toISOString();
+            // Read at most the latest 600 owner/grill samples, then reverse into time order.
+            const rows = await env.DB.prepare(
+                "SELECT payload FROM samples WHERE user_id=? AND grill_id=? AND observed_at>=? ORDER BY observed_at DESC LIMIT 600",
+            )
+                .bind(owner, args.grill_id, after)
+                .all();
+            return {
+                samples: rows.results.reverse().map((r) => JSON.parse(r.payload)),
+                note: "Sampled readings only; gaps and no data are not evidence of grill status.",
+            };
+        }
+        default:
+            throw safeError("Unsupported tool.");
+    }
+}
+/**
+ * Handle the stateless JSON-RPC MCP endpoint: discovery, initialization, enumeration and calls.
+ *
+ * @param {Request} request - POST request from Sites gateway.
+ * @param {object} env - Runtime bindings.
+ * @returns {Promise<Response>} JSON-RPC result/error or notification acknowledgement.
+ * Tool errors are MCP content with isError=true; protocol errors use JSON-RPC error codes.
+ */
+async function mcp(request, env) {
+    // Separate malformed JSON from structurally invalid JSON-RPC envelopes.
+    let p;
+    try {
+        p = await request.json();
+    } catch {
+        return json(
+            { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
+            400,
+        );
+    }
+    if (
+        !p ||
+        typeof p !== "object" ||
+        Array.isArray(p) ||
+        p.jsonrpc !== "2.0" ||
+        typeof p.method !== "string"
+    )
+        return json(
+            { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } },
+            400,
+        );
+    const id = p.id ?? null,
+        respond = (result) => json({ jsonrpc: "2.0", id, result });
+    switch (p.method) {
+        case "server/discover":
+            return respond({ supportedVersions: ["2026-07-28"], capabilities: { tools: {} } });
+        case "initialize":
+            return respond({
+                protocolVersion: "2026-07-28",
+                capabilities: { tools: {} },
+                serverInfo: { name: "WiFIRE Cook Monitor", version: "0.1.0" },
+            });
+        case "notifications/initialized":
+            return new Response(null, { status: 202 });
+        case "tools/list":
+            return respond({ tools });
+        // Resolve owner from trusted gateway, not the tool argument. Return sanitized errors.
+        case "tools/call":
+            try {
+                const result = await executeTool(
+                    p.params?.name,
+                    p.params?.arguments ?? {},
+                    uid(request),
+                    env,
+                );
+                return respond({
+                    content: [{ type: "text", text: JSON.stringify(result) }],
+                    isError: false,
+                });
+            } catch (e) {
+                return respond({
+                    content: [{ type: "text", text: publicMessage(e) }],
+                    isError: true,
+                });
+            }
+        default:
+            return json({
+                jsonrpc: "2.0",
+                id,
+                error: { code: -32601, message: "Method not found" },
+            });
+    }
+}
+// ---------------------------------------------------------------------------
+// 7. OWNER-PRIVATE CONNECTION UI
+// ---------------------------------------------------------------------------
+// The HTML is intentionally self-contained so the Worker builds without a UI
+// dependency. It cannot establish a connection without gateway authentication
+// and successful upstream sign-in. It never exposes tokens in page content.
+const page = `<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>WiFIRE Cook Monitor</title>
+        <!-- Local responsive styling; no external fonts/scripts or third-party tracking. -->
+        <style>
+            /* Page typography, neutral background and centered content. */
+            body {
+                font: 16px system-ui;
+                background: #f6f4ef;
+                color: #252522;
+                margin: 0;
+            }
+            main {
+                max-width: 650px;
+                margin: 7vh auto;
+                padding: 24px;
+            }
+            h1 {
+                font-size: 2.7rem;
+                line-height: 1.05;
+            }
+            /* Connection card and form controls. */
+            section {
+                background: white;
+                padding: 24px;
+                border: 1px solid #ddd4c6;
+                border-radius: 15px;
+            }
+            input,
+            button {
+                font: inherit;
+                padding: 12px;
+                margin: 8px 0;
+                box-sizing: border-box;
+            }
+            input {
+                width: 100%;
+                border: 1px solid #999;
+                border-radius: 7px;
+            }
+            button {
+                background: #a84320;
+                color: white;
+                border: 0;
+                border-radius: 7px;
+                cursor: pointer;
+            }
+            small {
+                line-height: 1.6;
+            }
+            /* Render JSON/errors as wrapped plain text, not HTML. */
+            #out {
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+            }
+            label {
+                display: block;
+                font-weight: 600;
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <p>PRIVATE CONNECTION · BETA</p>
+            <h1>WiFIRE Cook Monitor</h1>
+            <p>
+                Link your own Traeger account to let ChatGPT read fresh grill and probe temperatures
+                and record samples. No grill controls are enabled.
+            </p>
+            <!-- Owner-only connection workflow; the form is never submitted to a third-party page. -->
+            <section>
+                <h2>Connect Traeger</h2>
+                <p>
+                    This is an independent, unofficial integration, not a Traeger sign-in website.
+                    Credentials are forwarded to Traeger's AWS Cognito sign-in endpoint; your
+                    password is not stored. An encrypted refresh token is retained for subsequent
+                    readings. MFA challenges are not supported in this prototype.
+                </p>
+                <form id="connect">
+                    <!-- Inputs: Traeger email and password, entered by the owner in the private page. -->
+                    <label>
+                        Traeger account email
+                        <input name="username" type="email" autocomplete="username" required />
+                    </label>
+                    <label>
+                        Traeger password
+                        <input name="password" type="password" autocomplete="current-password" required />
+                    </label>
+                    <button>Connect my account</button>
+                </form>
+                <!-- Status and disconnect use same-origin POST; neither changes the physical grill. -->
+                <button id="status">Check connection</button>
+                <button id="disconnect">Disconnect</button>
+                <p id="out" role="status"></p>
+            </section>
+            <p>
+                <small
+                    >Keep Traeger’s own alerts active and supervise the grill. This app does not
+                    certify temperatures or continuously monitor by itself. On disconnect, stored
+                    sign-in tokens are removed; previously recorded temperature samples remain
+                    private.</small
+                >
+            </p>
+        </main>
+        <script>
+            // Locate the status output and sign-in form. Both are defined in the markup above.
+            const out = document.querySelector("#out"),
+                form = document.querySelector("#connect");
+            /**
+             * Send a same-origin JSON request and render the sanitized response as text.
+             * @param {string} path - Private browser action path (/connect, /status, /disconnect).
+             * @param {object|undefined} body - Optional action arguments; defaults to {}.
+             * @returns {Promise<void>} Updates the status element; no result data is logged.
+             */
+            async function api(path, body) {
+                out.textContent = "Working…";
+                try {
+                    // Use the current private Site session; the server checks identity and origin.
+                    const r = await fetch(path, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(body ?? {}),
+                    });
+                    const j = await r.json();
+                    // textContent deliberately avoids HTML injection.
+                    out.textContent = JSON.stringify(j, null, 2);
+                } catch {
+                    out.textContent = "Connection request failed.";
+                }
+            }
+            // Input: submit event. Output: connection status in #out.
+            // Prevent ordinary navigation; only the JSON POST uses the form values.
+            form.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                const d = new FormData(form);
+                const body = { username: d.get("username"), password: d.get("password") };
+                // Clear the visible password immediately, and clear the temporary object after the call.
+                form.password.value = "";
+                await api("/connect", body);
+                body.password = "";
+            });
+            // The status button reports whether local authentication data exists.
+            document.querySelector("#status").onclick = () => api("/status");
+            // Explicit confirmation avoids accidental removal of the saved connection.
+            document.querySelector("#disconnect").onclick = () => {
+                if (confirm("Disconnect Traeger?")) api("/disconnect");
+            };
+        </script>
+    </body>
+</html>`;
+/**
+ * Handle authenticated same-origin connection, status and disconnect actions from the private browser UI.
+ *
+ * @param {Request} request - Same-origin POST carrying JSON; owner identity comes from trusted gateway.
+ * @param {object} env - Runtime bindings.
+ * @param {string} path - One of /connect, /status or /disconnect.
+ * @returns {Promise<Response>} Sanitized JSON result or 400/401/403 error.
+ * Disconnect removes this owner’s local encrypted token row, not history or the provider account. It does not remotely revoke any upstream token.
+ */
+async function browserAction(request, env, path) {
+    // Browser identity and strict origin check precede JSON parsing or database calls.
+    const owner = uid(request);
+    if (!owner) return json({ error: "ChatGPT sign-in required." }, 401);
+    if (request.headers.get("origin") !== new URL(request.url).origin)
+        return json({ error: "Same-origin request required." }, 403);
+    try {
+        if (path === "/status") return json(await executeTool("connection_status", {}, owner, env));
+        // Remove this owner’s connection only. Recorded history remains.
+        if (path === "/disconnect") {
+            await env.DB.prepare("DELETE FROM connections WHERE user_id=?").bind(owner).run();
+            return json({ connected: false });
+        }
+        // Validate input lengths; use credentials only for the upstream exchange.
+        const body = await request.json();
+        if (
+            typeof body.username !== "string" ||
+            typeof body.password !== "string" ||
+            body.username.length > 254 ||
+            body.password.length > 1024 ||
+            !body.username ||
+            !body.password
+        )
+            return json({ error: "Enter your Traeger credentials." }, 400);
+        const a = await cognito("USER_PASSWORD_AUTH", {
+            USERNAME: body.username,
+            PASSWORD: body.password,
+        });
+        // Prove account inventory access before saving the encrypted connection.
+        const grills = await listGrills(a);
+        await saveAuth(a, owner, env);
+        return json({
+            connected: true,
+            grills,
+            message: "Authentication confirmed; live telemetry still requires a successful read.",
+        });
+    } catch (e) {
+        return json({ error: publicMessage(e) }, 400);
+    }
+}
+// Named exports provide dependency-injection and fixture access for unit tests.
+// They are not additional MCP tools or HTTP routes.
+export {
+    normalizeState,
+    validSignedURL,
+    connectPacket,
+    subscribePacket,
+    splitFrames,
+    decodePublish,
+    executeTool,
+    cognito,
+    listGrills,
+    nextState,
+    seal,
+    unseal,
+};
+// Worker entry point: exact route/method matching; all other routes fail with 404.
+export default {
+    /**
+     * Route the incoming HTTPS request to MCP, private setup page or private browser actions.
+     *
+     * @param {Request} request - Incoming gateway request.
+     * @param {object} env - Runtime bindings.
+     * @returns {Promise<Response>} HTTP result; never dispatches a device-control route.
+     */
+    async fetch(request, env) {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/mcp" && request.method === "POST") return mcp(request, env);
+        // Serve a no-cache page with restricted same-origin script connections/framing.
+        if (pathname === "/" && request.method === "GET")
+            return new Response(page, {
+                headers: {
+                    "content-type": "text/html;charset=utf-8",
+                    "cache-control": "no-store",
+                    "x-content-type-options": "nosniff",
+                    "referrer-policy": "no-referrer",
+                    "content-security-policy":
+                        "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'",
+                },
+            });
+        if (["/connect", "/disconnect", "/status"].includes(pathname) && request.method === "POST")
+            return browserAction(request, env, pathname);
+        return json({ error: "Not found" }, 404);
+    },
+};
