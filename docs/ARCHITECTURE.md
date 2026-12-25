@@ -118,3 +118,15 @@ bounds, not a single end-to-end service-level guarantee.
 See [DATA_MODEL.md](DATA_MODEL.md) for exact state mapping and database schema,
 [SECURITY.md](SECURITY.md) for the trust boundary, and [TESTING.md](TESTING.md)
 for what has and has not been verified.
+
+## Browser dashboard (post-login extension)
+
+The connected view calls same-origin POST /grills, /snapshot, and /history.
+Each route passes only validated arguments and the verified gateway owner to the
+same existing list_grills, get_live_snapshot, and get_cook_history dispatcher.
+No arbitrary tool selection, raw command inputs or duplicate implementation of
+physical telemetry exists. A saved connection restores the inventory and stored
+history without an automatic live sample; first successful connect with exactly
+one grill performs one initial sample. Multiple devices require explicit
+selection. Manual refresh captures a sample, history refresh never opens MQTT.
+Stale prior samples stay labeled as such; disconnect clears the browser view.

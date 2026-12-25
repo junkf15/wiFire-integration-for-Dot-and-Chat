@@ -272,3 +272,14 @@ name. The proposed supervised control architecture and acceptance gates live in
 [CONTROL_ROADMAP.md](docs/CONTROL_ROADMAP.md). Use external/local safety and
 native Traeger alarms; never rely on AI or this integration for safe unattended
 operation, emergency response or food-temperature certification.
+
+## 6. Browser dashboard and MCP relationship
+
+The private connected browser page is a view of the same four MCP operations,
+not an additional MCP tool surface. Its owner-authenticated same-origin POST
+routes delegate /grills to list_grills, /snapshot to get_live_snapshot, and
+/history to get_cook_history, using the same data schema and owner scope. No
+change to the MCP machine-readable contract is needed. On reload the page shows
+local history without fetching fresh telemetry; a successful new sign-in with a
+single grill requests one sample. Manual refresh requests the next fresh
+observation. The UI never exposes or sends device setting changes.

@@ -904,8 +904,8 @@ const page = `<!doctype html>
                 margin: 0;
             }
             main {
-                max-width: 650px;
-                margin: 7vh auto;
+                max-width: 860px;
+                margin: 4vh auto;
                 padding: 24px;
             }
             h1 {
@@ -920,6 +920,7 @@ const page = `<!doctype html>
                 border-radius: 15px;
             }
             input,
+            select,
             button {
                 font: inherit;
                 padding: 12px;
@@ -941,7 +942,27 @@ const page = `<!doctype html>
             small {
                 line-height: 1.6;
             }
-            /* Render JSON/errors as wrapped plain text, not HTML. */
+            /* Read-only dashboard cards, status text and accessible scrolling history. */
+            [hidden] { display: none !important; }
+            button:disabled { opacity: 0.5; cursor: wait; }
+            select { max-width: 100%; border: 1px solid #999; border-radius: 7px; }
+            #dashboard { margin-top: 16px; }
+            .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+            .metric { padding: 16px; border: 1px solid #ddd4c6; border-radius: 10px; background: #faf8f3; }
+            .metric strong { font-size: 1.65rem; display: block; margin-top: 4px; }
+            .muted { color: #655f56; font-size: 0.94rem; }
+            #connection-state { font-weight: 600; }
+            .history-wrap { overflow-x: auto; }
+            table { width: 100%; border-collapse: collapse; min-width: 580px; }
+            th, td { text-align: left; padding: 10px; border-bottom: 1px solid #e1dbd1; vertical-align: top; }
+            th { color: #4c493f; font-size: 0.9rem; }
+            .secondary { background: #eee9df; color: #302c25; }
+            @media (max-width: 520px) {
+                main { padding: 14px; margin: 1vh auto; }
+                h1 { font-size: 2rem; }
+                section { padding: 16px; }
+            }
+            /* Render sanitized errors as wrapped plain text, not HTML. */
             #out {
                 white-space: pre-wrap;
                 overflow-wrap: anywhere;
@@ -961,7 +982,7 @@ const page = `<!doctype html>
                 and record samples. No grill controls are enabled.
             </p>
             <!-- Owner-only connection workflow; the form is never submitted to a third-party page. -->
-            <section>
+            <section id="setup">
                 <h2>Connect Traeger</h2>
                 <p>
                     This is an independent, unofficial integration, not a Traeger sign-in website.
@@ -982,9 +1003,40 @@ const page = `<!doctype html>
                     <button>Connect my account</button>
                 </form>
                 <!-- Status and disconnect use same-origin POST; neither changes the physical grill. -->
-                <button id="status">Check connection</button>
-                <button id="disconnect">Disconnect</button>
-                <p id="out" role="status"></p>
+                <button id="status" class="secondary">Check saved connection</button>
+            </section>
+            <p id="out" role="status" aria-live="polite"></p>
+
+            <!-- Display only authenticated owner inventory and local/live sampled telemetry. -->
+            <section id="dashboard" hidden>
+                <p id="connection-state">Account connection configured</p>
+                <h2>Cook dashboard</h2>
+                <label for="grill-select">Your connected grill</label>
+                <select id="grill-select"></select>
+                <button id="refresh">Read live temperatures</button>
+                <button id="reload-history" class="secondary">Refresh cook log</button>
+                <button id="reconnect" class="secondary">Reconnect</button>
+                <button id="disconnect" class="secondary">Disconnect</button>
+                <p id="sample-label" class="muted" role="status">No measurement yet.</p>
+
+                <div class="metrics" aria-label="Most recent measurement">
+                    <div class="metric"><span>Grill temperature</span><strong id="grill-temp">—</strong></div>
+                    <div class="metric"><span>Reported setpoint</span><strong id="setpoint-temp">—</strong></div>
+                    <div class="metric"><span>Pellets</span><strong id="pellet-level">—</strong></div>
+                    <div class="metric"><span>Reported mode</span><strong id="grill-mode">—</strong></div>
+                </div>
+                <h3>Probes</h3>
+                <div class="metrics" id="probe-cards" aria-live="polite"></div>
+                <h3>Recent recorded samples</h3>
+                <p class="muted">Newest first · local display time · last 20 of up to 600 samples from the preceding 12 hours.</p>
+                <div class="history-wrap">
+                    <table>
+                        <thead><tr><th>Receipt time</th><th>Grill</th><th>Setpoint</th><th>Probes</th><th>Pellets</th></tr></thead>
+                        <tbody id="history-rows"></tbody>
+                    </table>
+                </div>
+                <p id="history-label" class="muted"></p>
+                <p class="muted">Read-only view. Records are sampled, not continuous measurements. All temperatures are °F; receipt time is not a verified device timestamp.</p>
             </section>
             <p>
                 <small
@@ -996,48 +1048,217 @@ const page = `<!doctype html>
             </p>
         </main>
         <script>
-            // Locate the status output and sign-in form. Both are defined in the markup above.
-            const out = document.querySelector("#out"),
-                form = document.querySelector("#connect");
+            // The browser is a thin owner-private view over the same read-only MCP operations.
+            const byId = (id) => document.getElementById(id);
+            const out = byId("out"), form = byId("connect"), setup = byId("setup"),
+                dashboard = byId("dashboard"), select = byId("grill-select");
+            let busy = false;
+
             /**
-             * Send a same-origin JSON request and render the sanitized response as text.
-             * @param {string} path - Private browser action path (/connect, /status, /disconnect).
-             * @param {object|undefined} body - Optional action arguments; defaults to {}.
-             * @returns {Promise<void>} Updates the status element; no result data is logged.
+             * Call only same-origin private routes. Inputs: route and JSON arguments.
+             * Output: sanitized JSON or a caught readable error, never raw provider data.
              */
-            async function api(path, body) {
-                out.textContent = "Working…";
+            async function api(path, body = {}) {
+                const response = await fetch(path, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(body),
+                });
+                const result = await response.json();
+                if (!response.ok || result.error) throw new Error(result.error || "Request failed.");
+                return result;
+            }
+
+            /** Format a finite measurement; missing/invalid stays visibly unavailable. */
+            const degrees = (value) => Number.isFinite(value) ? value + "°F" : "—";
+            const percent = (value) => Number.isFinite(value) ? value + "%" : "—";
+            const formattedTime = (value) => Number.isFinite(Date.parse(value))
+                ? new Date(value).toLocaleString() : "Unknown receipt time";
+
+            /**
+             * Lock actions during one request chain. Inputs: async action, busy message.
+             * Output: status text updates; protects against overlapping refresh/disconnect requests.
+             */
+            async function run(action, message) {
+                if (busy) return;
+                busy = true;
+                out.textContent = message;
+                for (const control of [select, byId("refresh"), byId("reload-history"), byId("reconnect"), byId("disconnect"), byId("status")]) control.disabled = true;
                 try {
-                    // Use the current private Site session; the server checks identity and origin.
-                    const r = await fetch(path, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify(body ?? {}),
-                    });
-                    const j = await r.json();
-                    // textContent deliberately avoids HTML injection.
-                    out.textContent = JSON.stringify(j, null, 2);
-                } catch {
-                    out.textContent = "Connection request failed.";
+                    await action();
+                } catch (error) {
+                    out.textContent = error.message || "Connection request failed.";
+                } finally {
+                    busy = false;
+                    for (const control of [select, byId("refresh"), byId("reload-history"), byId("reconnect"), byId("disconnect"), byId("status")]) control.disabled = false;
                 }
             }
-            // Input: submit event. Output: connection status in #out.
-            // Prevent ordinary navigation; only the JSON POST uses the form values.
-            form.addEventListener("submit", async (e) => {
-                e.preventDefault();
-                const d = new FormData(form);
-                const body = { username: d.get("username"), password: d.get("password") };
-                // Clear the visible password immediately, and clear the temporary object after the call.
+
+            /** Build a text-only element. Never insert a provider name or response as HTML. */
+            function element(tag, text, className) {
+                const el = document.createElement(tag);
+                if (className) el.className = className;
+                if (text !== undefined) el.textContent = text;
+                return el;
+            }
+
+            /**
+             * Render a snapshot as chamber/probe cards, with its actual receipt time.
+             * Input: normalized snapshot or null; output: DOM text and probe cards.
+             * A recorded sample is explicitly labeled historical, not live.
+             */
+            function renderSnapshot(sample, kind) {
+                byId("sample-label").textContent = sample ?
+                    kind + " · " + formattedTime(sample.received_at) + " · " + (sample.connected ? "Grill reported connected" : "Grill reported disconnected")
+                    : "No recorded measurement for this grill yet.";
+                byId("grill-temp").textContent = degrees(sample?.grill_f);
+                byId("setpoint-temp").textContent = degrees(sample?.setpoint_f);
+                byId("pellet-level").textContent = percent(sample?.pellets_pct);
+                byId("grill-mode").textContent = sample?.mode ?? "—";
+                const cards = byId("probe-cards");
+                cards.replaceChildren();
+                for (const probe of sample?.probes ?? []) {
+                    const card = element("div", undefined, "metric");
+                    card.append(element("span", "Probe " + probe.channel),
+                        element("strong", degrees(probe.temperature_f)),
+                        element("small", "Target " + degrees(probe.target_f) + " · " + (probe.connected ? "Reported connected" : "Disconnected")));
+                    cards.append(card);
+                }
+                if (!cards.childNodes.length) cards.append(element("p", "No reported probe reading.", "muted"));
+            }
+
+            /** Render newest 20 stored observations without interpolation or fake data. */
+            function renderHistory(samples) {
+                const rows = byId("history-rows");
+                rows.replaceChildren();
+                for (const sample of samples.slice(-20).reverse()) {
+                    const row = element("tr");
+                    const probes = (sample.probes ?? []).map((p) => p.channel + ": " + degrees(p.temperature_f)).join(" · ") || "—";
+                    for (const cell of [formattedTime(sample.received_at), degrees(sample.grill_f), degrees(sample.setpoint_f), probes, percent(sample.pellets_pct)]) row.append(element("td", cell));
+                    rows.append(row);
+                }
+                byId("history-label").textContent = samples.length ?
+                    "Found " + samples.length + " recorded sample(s). Times reflect Worker receipt."
+                    : "No recorded samples in the selected period.";
+            }
+
+            /**
+             * Read recorded samples for the selected grill; does not fetch new telemetry.
+             * Input: showLatest true to use most recent stored sample in cards.
+             * Output: history table and optionally historical status.
+             */
+            async function loadHistory(showLatest = true) {
+                if (!select.value) {
+                    renderHistory([]);
+                    renderSnapshot(null, "");
+                    return;
+                }
+                const result = await api("/history", { grill_id: select.value, hours: 12 });
+                const samples = result.samples ?? [];
+                renderHistory(samples);
+                if (showLatest) renderSnapshot(samples.at(-1) ?? null, "Most recent stored sample");
+            }
+
+            /**
+             * Request an actual live observation for this selected grill.
+             * On failure retain prior cards but explicitly label them historical/unverified.
+             */
+            async function refreshLive() {
+                if (!select.value) throw new Error("Choose a grill first.");
+                let sample;
+                try {
+                    sample = await api("/snapshot", { grill_id: select.value });
+                } catch (error) {
+                    byId("sample-label").textContent = "Live read failed. Any displayed temperatures are from an earlier sample, not current.";
+                    throw error;
+                }
+                renderSnapshot(sample, "Newly received telemetry");
+                out.textContent = sample.connected ? "New telemetry received and recorded." : "Grill reported disconnected; no connected sample recorded.";
+                try {
+                    await loadHistory(false);
+                } catch {
+                    byId("history-label").textContent = "History refresh failed. Live result above is unchanged.";
+                }
+            }
+
+            /**
+             * Show inventory/dashboard after authorization. Select automatically only one grill.
+             * Never store the owner credentials or current grill ID in browser storage.
+             */
+            async function showDashboard(grills) {
+                setup.hidden = true;
+                dashboard.hidden = false;
+                select.replaceChildren();
+                if (grills.length !== 1) {
+                    const placeholder = element("option", grills.length ? "Select your grill" : "No grill listed");
+                    placeholder.value = "";
+                    select.append(placeholder);
+                }
+                for (const grill of grills) {
+                    const option = element("option", grill.name);
+                    option.value = grill.grill_id;
+                    select.append(option);
+                }
+                select.value = grills.length === 1 ? grills[0].grill_id : "";
+                byId("connection-state").textContent = "Account connection configured · monitoring only";
+                await loadHistory();
+            }
+
+            /** Restore saved connection on page load; no live data call without interaction. */
+            async function restore() {
+                return run(async () => {
+                    const status = await api("/status");
+                    if (!status.configured) {
+                        setup.hidden = false;
+                        dashboard.hidden = true;
+                        out.textContent = "Connect your own Traeger account to begin.";
+                        return;
+                    }
+                    const result = await api("/grills");
+                    await showDashboard(result.grills ?? []);
+                    out.textContent = "Account connected. Read live temperatures to capture a new sample.";
+                }, "Checking saved connection…");
+            }
+
+            // An explicit successful connect opens the dashboard and requests one fresh reading
+            // if the account has exactly one grill. Multiple grills require a manual selection.
+            form.addEventListener("submit", async (event) => {
+                event.preventDefault();
+                if (busy) return;
+                const fields = new FormData(form);
+                const body = { username: fields.get("username"), password: fields.get("password") };
                 form.password.value = "";
-                await api("/connect", body);
-                body.password = "";
+                try {
+                    await run(async () => {
+                        const result = await api("/connect", body);
+                        body.password = "";
+                        await showDashboard(result.grills ?? []);
+                        out.textContent = "Account connected.";
+                        if (select.value) await refreshLive();
+                    }, "Connecting to your Traeger account…");
+                } finally {
+                    body.password = "";
+                }
             });
-            // The status button reports whether local authentication data exists.
-            document.querySelector("#status").onclick = () => api("/status");
-            // Explicit confirmation avoids accidental removal of the saved connection.
-            document.querySelector("#disconnect").onclick = () => {
-                if (confirm("Disconnect Traeger?")) api("/disconnect");
+            byId("status").onclick = restore;
+            byId("refresh").onclick = () => run(refreshLive, "Waiting for a fresh WiFIRE message…");
+            byId("reload-history").onclick = () => run(async () => { await loadHistory(); out.textContent = "Cook log refreshed."; }, "Reading stored observations…");
+            select.onchange = () => run(async () => { await loadHistory(); out.textContent = "Showing selected grill's recorded history."; }, "Reading selected grill history…");
+            byId("reconnect").onclick = () => {
+                setup.hidden = false;
+                out.textContent = "Reconnecting replaces the saved local encrypted token only after successful sign-in.";
             };
+            byId("disconnect").onclick = () => {
+                if (!confirm("Disconnect your local Traeger account connection?")) return;
+                return run(async () => {
+                    await api("/disconnect");
+                    setup.hidden = false; dashboard.hidden = true;
+                    select.replaceChildren();
+                    renderHistory([]); renderSnapshot(null, "");
+                    out.textContent = "Local account disconnected. Previously recorded samples remain private.";
+                }, "Disconnecting…");
+            };
+            restore();
         </script>
     </body>
 </html>`;
@@ -1046,7 +1267,7 @@ const page = `<!doctype html>
  *
  * @param {Request} request - Same-origin POST carrying JSON; owner identity comes from trusted gateway.
  * @param {object} env - Runtime bindings.
- * @param {string} path - One of /connect, /status or /disconnect.
+ * @param {string} path - One of /connect, /status, /disconnect, /grills, /snapshot, /history.
  * @returns {Promise<Response>} Sanitized JSON result or 400/401/403 error.
  * Disconnect removes this owner’s local encrypted token row, not history or the provider account. It does not remotely revoke any upstream token.
  */
@@ -1058,6 +1279,31 @@ async function browserAction(request, env, path) {
         return json({ error: "Same-origin request required." }, 403);
     try {
         if (path === "/status") return json(await executeTool("connection_status", {}, owner, env));
+        if (path === "/grills") return json(await executeTool("list_grills", {}, owner, env));
+        // Dashboard browser endpoints use exactly the existing owner-scoped MCP tool methods.
+        // Inputs are constrained; they cannot pass a command name, owner ID or token.
+        if (path === "/snapshot" || path === "/history") {
+            const body = await request.json();
+            if (
+                !body ||
+                typeof body.grill_id !== "string" ||
+                !/^[\w.-]{1,128}$/.test(body.grill_id)
+            )
+                return json({ error: "Choose a valid grill ID from your inventory." }, 400);
+            if (path === "/snapshot") {
+                return json(
+                    await executeTool("get_live_snapshot", { grill_id: body.grill_id }, owner, env),
+                );
+            }
+            return json(
+                await executeTool(
+                    "get_cook_history",
+                    { grill_id: body.grill_id, hours: body.hours },
+                    owner,
+                    env,
+                ),
+            );
+        }
         // Remove this owner’s connection only. Recorded history remains.
         if (path === "/disconnect") {
             await env.DB.prepare("DELETE FROM connections WHERE user_id=?").bind(owner).run();
@@ -1130,7 +1376,12 @@ export default {
                         "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'",
                 },
             });
-        if (["/connect", "/disconnect", "/status"].includes(pathname) && request.method === "POST")
+        if (
+            ["/connect", "/disconnect", "/status", "/grills", "/snapshot", "/history"].includes(
+                pathname,
+            ) &&
+            request.method === "POST"
+        )
             return browserAction(request, env, pathname);
         return json({ error: "Not found" }, 404);
     },

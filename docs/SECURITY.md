@@ -76,3 +76,12 @@ parameters containing account tokens, production credential fixtures or live
 device requests in CI. Review all user-facing text for clarity about unofficial
 upstream service, credential handling, no guarantees and physical supervision.
 Document and test threat cases before any explicitly supervised hardware trial.
+
+The connected dashboard adds same-origin authenticated POST routes /grills,
+/snapshot, and /history. The grill ID must match the documented restricted
+alphabet/length; snapshot revalidates it against the authenticated account
+inventory. History remains owner-filtered. The route never takes an owner,
+credential or arbitrary operation name from the browser. The UI constructs
+elements and sets textContent; no HTML insertion of user/device strings, no
+browser-local token persistence, and no automatic periodic polling. A failed live
+read labels any earlier displayed values as not current.
