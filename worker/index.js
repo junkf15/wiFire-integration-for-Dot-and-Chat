@@ -344,6 +344,8 @@ async function listGrills(auth, fetcher = fetch) {
         .map((x) => ({
             grill_id: x.thingName,
             name: String(x.friendlyName ?? "Traeger grill").slice(0, 100),
+            ...(typeof x.grillModel?.name==="string" ? {model_name:x.grillModel.name.trim().slice(0,100)} : {}),
+            ...(typeof x.grillModel?.modelNumber==="string" ? {model_number:x.grillModel.modelNumber.trim().slice(0,40)} : {}),
         }));
 }
 // ---------------------------------------------------------------------------
@@ -643,7 +645,7 @@ async function nextState(auth, grill, fetcher = fetch) {
  * @returns {object} Snapshot with connection state, mode, Fahrenheit readings, optional hopper level and probe array.
  * Unknown/disconnected/out-of-range values are null, never guessed. Numeric bounds are sanity filters, not safety limits.
  */
-function normalizeState(state, grill, ts = nowISO()) {
+function normalizeState(state, grill, ts = nowISO(), confirmedModel = null) {
     const s = state.status ?? {},
         units = number(s.units) === 0 ? "C" : number(s.units) === 1 ? "F" : null;
     // Explicit units drive conversion. A missing units flag remains unknown.
@@ -701,7 +703,7 @@ function normalizeState(state, grill, ts = nowISO()) {
                 : null,
         probes,
         reported_settings,
-        control_observation: connected ? controlObservation(state,ts) : null,
+        control_observation: connected ? controlObservation(state,ts,grill.model_name??null,confirmedModel) : null,
     };
 }
 /**
@@ -714,7 +716,7 @@ function normalizeState(state, grill, ts = nowISO()) {
  * @returns {Promise<object>} Normalized snapshot; disconnected observations are not persisted.
  * Writes only to the owner-scoped telemetry log, never to the device.
  */
-async function freshGrillState(owner, env, grillId, fetcher = fetch) {
+async function freshGrillState(owner, env, grillId, fetcher = fetch, confirmedModel = null) {
     // Re-fetch the owner’s inventory, rather than trusting an arbitrary argument.
     const auth = await getAuth(owner, env, fetcher),
         grills = await listGrills(auth, fetcher);
@@ -724,7 +726,7 @@ async function freshGrillState(owner, env, grillId, fetcher = fetch) {
           ? grills[0]
           : null;
     if (!grill) throw safeError("Choose a grill ID from list_grills (or connect a grill first).");
-    const snapshot = normalizeState(await nextState(auth, grill.grill_id, fetcher), grill);
+    const snapshot = normalizeState(await nextState(auth, grill.grill_id, fetcher), grill, nowISO(), confirmedModel);
     return {snapshot,auth};
 }
 /** Read and persist a new connected observation. No physical command. */
@@ -761,8 +763,8 @@ async function capture(owner,env,grillId,fetcher=fetch) {
 async function supervisedOperation(action,args,owner,env,browserApproval=false) {
     try {
         return await controlAction(action,args,owner,env,{
-            readFresh: async id=>{
-                const state=await freshGrillState(owner,env,id);
+            readFresh: async (id,model)=>{
+                const state=await freshGrillState(owner,env,id,fetch,model);
                 await persistSnapshot(owner,env,state.snapshot);
                 return state;
             },
@@ -786,7 +788,7 @@ const dashboardOutputSchema = {
             type: "array",
             items: {
                 type: "object",
-                properties: { grill_id: { type: "string" }, name: { type: "string" } },
+                properties: { grill_id: { type: "string" }, name: { type: "string" }, model_name:{type:"string"},model_number:{type:"string"} },
                 required: ["grill_id", "name"],
                 additionalProperties: false,
             },
@@ -880,6 +882,7 @@ const tools = [
             grill_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm"]},
             value:{type:["number","boolean"],description:"Temperature in 5°F increments (165–350), or explicit boolean for switch."},
             probe_channel:{type:"string",description:"User-confirmed connected probe channel."},
+            confirmed_model:{type:"string",description:"Optional exact model independently confirmed by owner; only reviewed manufacturer profile supported and inventory conflicts fail closed."},
             resume_f:{type:"integer",minimum:165,maximum:350,description:"Required expected native resume temperature for Keep Warm OFF."},
         },required:["grill_id","kind","value","probe_channel"],additionalProperties:false},
         annotations:{readOnlyHint:false,destructiveHint:false},
@@ -1326,6 +1329,8 @@ const page = `<!doctype html>
                 <details>
                     <summary>Supervised grill adjustments</summary>
                     <p class="muted">Experimental single-use controls. No remote ignition or automatic control. Owner must be onsite, confirm native support and exact proposal, and independently verify the result. Trial disabled by default.</p>
+                    <label for="control-model">Confirmed native grill model (optional if returned by account)</label>
+                    <select id="control-model"><option value="">Use verified account model</option><option value="Ironwood XL">Ironwood XL</option></select>
                     <label for="control-probe">Confirmed connected probe channel</label>
                     <input id="control-probe" placeholder="Enter the selected probe channel" />
                     <label for="control-kind">Adjustment</label>
@@ -1338,7 +1343,7 @@ const page = `<!doctype html>
                     <button id="control-check" class="secondary">Check proposal / trial status</button>
                     <p id="control-preview" class="muted" role="status">No proposal loaded. Preview sends no command.</p>
                     <label><input id="control-onsite" type="checkbox" /> I am physically present, supervising the grill.</label>
-                    <label><input id="control-native" type="checkbox" /> I checked native feature support, current settings, probe and alerts. For Keep Warm, food is fully cooked or removed, and expected resume setting is safe.</label>
+                    <label><input id="control-native" type="checkbox" /> I checked the exact native model, feature support, current settings, probe and alerts. For Keep Warm, food is fully cooked or removed, and expected resume setting is safe.</label>
                     <label><input id="control-exact" type="checkbox" /> I authorize this exact single hardware trial shown above, not other changes.</label>
                     <button id="control-approve" disabled>Authorize this exact proposal</button>
                     <button id="control-apply" disabled>Apply authorized adjustment</button>
@@ -1653,7 +1658,7 @@ const page = `<!doctype html>
                 byId("control-preview").textContent=(trialEnabled?"Supervised trial enabled. ":"Supervised trial disabled. ")+
                     (p?("Proposal "+p.status+": "+req.kind+" → "+String(req.value)+
                         (req.kind==="keep_warm"&&!req.value?" (resume "+req.resume_f+"°F)":"")+
-                        " · expires "+formattedTime(p.expires_at)+" · "+(p.result?.message??"No command sent.")):(result.note??"No proposal."));
+                        " · "+(p.baseline.control_observation?.model??"Model unspecified")+" · limits: "+(p.baseline.control_observation?.limit_source??"unknown")+" · expires "+formattedTime(p.expires_at)+" · "+(p.result?.message??"No command sent.")):(result.note??"No proposal."));
                 byId("control-approve").disabled=!trialEnabled||p?.status!=="pending";
                 byId("control-apply").disabled=!trialEnabled||p?.status!=="approved";
                 byId("control-revoke").disabled=!["pending","approved"].includes(p?.status);
@@ -1666,6 +1671,7 @@ const page = `<!doctype html>
                     body.kind=byId("control-kind").value;
                     body.value=body.kind==="temperature"?Number(byId("control-temp").value):byId("control-switch").value==="true";
                     body.probe_channel=byId("control-probe").value.trim();
+                    if(byId("control-model").value)body.confirmed_model=byId("control-model").value;
                     if(body.kind==="keep_warm"&&!body.value) body.resume_f=Number(byId("control-temp").value);
                     byId("control-onsite").checked=false;byId("control-native").checked=false;byId("control-exact").checked=false;
                 }else if(action!=="status"){

@@ -137,3 +137,11 @@ indication. Unknown fields fail closed for trials; not proof of safety.
 `control_plans` is owner/grill/plan-scoped, with a single active proposal
 index, immutable proposal/baseline JSON, expiry, status, attempt time and
 sanitized outcome. No credential or raw command token persists.
+
+Raw temperature limits and effective model range are distinguished by
+`reported_min_f`, `reported_max_f`, `min_f`, `max_f`, `limit_source`,
+`model` and `manufacturer_url`. Account inventory may additionally return
+manufacturer model name/number (not serial number). For documented exact
+Ironwood XL only, zero/missing limits may be supplemented with the published
+rated range, never overriding a positive genuine device bound or mismatching
+inventory identity.
