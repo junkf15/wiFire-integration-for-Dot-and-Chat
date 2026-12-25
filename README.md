@@ -9,7 +9,7 @@ Version 0.1 is read-only: the adapter is deployed privately and its MCP discover
 - Auth: upstream Cognito USER_PASSWORD_AUTH; connection setup by the owner in a private site. Never send a password to ChatGPT or write it to source. Password only used to authenticate and discarded. Store refresh/ID tokens as AES-GCM ciphertext with owner identity as associated data; encryption key in a native runtime secret. Re-authentication required if challenge or refresh fails. No account-wide information or signed MQTT URL returned as tool results. Do not deploy any open/public audience.
 - MQTT: obtains short-lived signed URL from the upstream WiFIRE API; validates exact AWS regional IoT hostname and TLS; subscribes to only the account's requested grill. Does not send commands. In particular, upstream command 90 is intentionally omitted initially; if passive telemetry is unsupported, report timeout. MQTT retained frames never treated as current.
 - Logs: D1 SQLite, scoped by Sites authenticated owner, temperature samples only. A live read records one sample; this is not continuous or retrospective logging. Schedule sampling only after actual read verification and keep Traeger alerts active.
-- MCP: list_grills, get_live_snapshot, get_cook_history, connection_status. No ignition, shutdown, setpoint, probe-target or other device control methods.
+- MCP: list_grills, get_live_snapshot, get_cook_history, get_cook_analysis, configure_weather_capture, open_cook_dashboard, connection_status. No ignition, shutdown, setpoint, probe-target or other device control methods.
 - To develop: Node 20+; run `node --test tests/worker.test.mjs`, `bash scripts/build.sh`, `node scripts/validate-artifact.mjs`. Deploy only on an owner-private host using the supported Sites workflow, D1 binding DB, ordered SQL migration, and secret AUTH_ENCRYPTION_KEY (32 random bytes base64, do not commit). Change the project ID when creating your own Site. With external hosting, replace the Sites identity trust boundary with equivalent authenticated gateway.
 - For a live acceptance test: user securely signs in through private connection UI; verify one account-owned grill matches actual app; compare measured temperatures and timestamp with the app; verify offline/disconnected states, unit conversion, good and bad auth, reconnect and at least three consecutive fresh readings. Note actual latency. Only then schedule log collection.
 - Control roadmap (not implemented): supervised per-cook authorization with a fixed maximum duration, target time, device/food-safe bounds, independent probe confirmation, freshness and plausibility rules, ramp rate and dwell limits, local user override/physical supervision, read-back verification and complete audit log. Never remotely ignite or rely on assistant as emergency/safety system. Loss of connectivity or probe readings must suspend control, not enforce blind writes. Hardware fault/shutdown/overshoot and food-temperature safety require independent local alarms.
@@ -40,6 +40,7 @@ JavaScript uses ESLint's recommended rules, including the script embedded in the
 | [MCP.md](MCP.md) | Agent-facing tools, exact parameters, responses, error handling and current unavailable controls |
 | [Machine-readable MCP tool contract](mcp/tool-contract.json) | Actual discovery schemas and annotations, documented output schemas and examples |
 | [Architecture](docs/ARCHITECTURE.md) | Data flow, source sections and design decisions |
+| [Cook analytics](docs/COOK_ANALYTICS.md) | Inferred cook windows, charts, ambient metadata, conditional temperature-difference forecast and limitations |
 | [Data model](docs/DATA_MODEL.md) | Sensor mapping, units, status codes, missing values and immutable database migration |
 | [Security](docs/SECURITY.md) | Identity, authentication, token storage, threat model and failure boundaries |
 | [Deployment](docs/DEPLOYMENT.md) | Local build, private hosted configuration and safe contribution workflow |
@@ -92,3 +93,15 @@ per-cook policy would require explicit arming, verified fast/fresh feedback and
 read-back, bounded settings and a loss-of-connection stop-write rule; see the
 [control roadmap](docs/CONTROL_ROADMAP.md). No unattended heating or emergency
 control is implemented.
+
+## Cook history and estimated target time
+
+The dashboard plots all valid probe channels, actual grill temperature and
+setpoint for each selected inferred cook window; historic date/interval queries
+support comparison. A dashed projection fits a recent first-order temperature
+difference model, with an explicit sensitivity range and stale/stall guards.
+Optional owner-enabled outside weather adds approximate modeled temperature
+and humidity to subsequent captured samples. The forecast is time to the probe
+target, not verified doneness; read [cook analytics](docs/COOK_ANALYTICS.md).
+No device setting is changed. Weather and forecast feature hardware/host
+acceptance is pending; the chart and model have been tested using fixtures.

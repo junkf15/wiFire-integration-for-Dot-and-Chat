@@ -18,7 +18,7 @@ with sqlite3.connect(":memory:") as db:
     tables = db.execute(
         "SELECT name FROM sqlite_master WHERE type='table'"
     ).fetchall()
-    assert {"connections", "samples"}.issubset({row[0] for row in tables})
+    assert {"connections", "samples", "weather_config"}.issubset({row[0] for row in tables})
 
     # Insert two fake owners and exercise the single-owner UPSERT.
     db.execute("INSERT INTO connections VALUES(?,?,?)", ("owner-a", "cipher-a", "t0"))
@@ -55,6 +55,13 @@ with sqlite3.connect(":memory:") as db:
         ("owner-a", "same-grill-id", "2026-01-01"),
     ).fetchall()
     assert [json.loads(row[0])["probe_f"] for row in rows] == [70, 50]
+
+    # Weather settings are keyed by the same verified owner/grill pair.
+    db.execute("INSERT INTO weather_config VALUES(?,?,?,?)", ("owner-a", "same-grill-id", 40.1, -100.6))
+    db.execute("INSERT INTO weather_config VALUES(?,?,?,?)", ("owner-b", "same-grill-id", 41.1, -101.6))
+    db.execute("DELETE FROM weather_config WHERE user_id=? AND grill_id=?", ("owner-a", "same-grill-id"))
+    assert db.execute("SELECT latitude,longitude FROM weather_config WHERE user_id=? AND grill_id=?",
+                      ("owner-b", "same-grill-id")).fetchone() == (41.1, -101.6)
 
     # Disconnect removes only the selected owner’s connection, retaining history.
     db.execute("DELETE FROM connections WHERE user_id=?", ("owner-a",))

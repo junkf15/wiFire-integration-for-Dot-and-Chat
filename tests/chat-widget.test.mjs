@@ -175,6 +175,8 @@ test("Additional settings are source-informed, read-only, nullable and connectio
 class Element {
     constructor() {
         this.childNodes = [];
+        this.style = {};
+        this.attributes = {};
         this.textContent = "";
         this.value = "";
         this.hidden = false;
@@ -183,6 +185,7 @@ class Element {
         this.className = "";
         this.classList = { toggle: () => {} };
     }
+    setAttribute(key, value) { this.attributes[key] = value; }
     append(...items) {
         this.childNodes.push(...items);
     }
@@ -213,6 +216,9 @@ async function fixture({ modes = ["inline", "pip", "fullscreen"], actualMode = "
         },
         createElement() {
             return new Element();
+        },
+        createElementNS(namespace, tag) {
+            const e = new Element(); e.tagName = tag; return e;
         },
         addEventListener(name, fn) {
             documentEvents[name] = fn;
@@ -318,6 +324,7 @@ test("Chat widget renders server history, requests PiP only through host, and li
     const node = (id) => document.getElementById(id);
     assert.equal(node("connected").hidden, false);
     assert.equal(node("chamber").textContent, "225°F");
+    assert.equal(node("cook-analytics").childNodes[0].tagName, "svg");
     assert.match(node("time").textContent, /Most recent recorded/);
     assert.equal(
         messages.some((m) => m.method === "tools/call"),
