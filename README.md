@@ -3,7 +3,7 @@ Canonical development repository for a private ChatGPT MCP adapter ported from [
 
 ## Current status
 
-Version 0.1 is read-only: the adapter is deployed privately and its MCP discovery and connection-status call work, but one authenticated real MQTT snapshot has been recorded; native app comparison and repeated hardware acceptance are pending. Temperature control, Super Smoke, Keep Warm and automated cook management are planned and **not implemented or enabled**. The private deployment is intentionally separate from this public source repository.
+Version 0.1 is read-only: the adapter is deployed privately and its MCP discovery and connection-status call work, but authenticated real MQTT snapshots have been recorded and the owner confirmed the first readings in the native app; repeated hardware acceptance is pending. Temperature control, Super Smoke, Keep Warm and automated cook management are planned and **not implemented or enabled**. The private deployment is intentionally separate from this public source repository.
 
 ## Design
 - Auth: upstream Cognito USER_PASSWORD_AUTH; connection setup by the owner in a private site. Never send a password to ChatGPT or write it to source. Password only used to authenticate and discarded. Store refresh/ID tokens as AES-GCM ciphertext with owner identity as associated data; encryption key in a native runtime secret. Re-authentication required if challenge or refresh fails. No account-wide information or signed MQTT URL returned as tool results. Do not deploy any open/public audience.
@@ -68,6 +68,6 @@ physical control. Native alarms and supervision remain required.
 
 The first private hardware acceptance step (authenticated inventory, a
 non-retained live snapshot and persisted history) succeeded on 25 December 2026.
-Full cross-check against the native app and multi-sample acceptance remain to
-be completed. This dashboard itself has been tested with synthetic fixtures,
+The owner confirmed the first reported temperatures matched the native app; full
+multi-sample acceptance, model-specific characterization and offline tests remain. This dashboard itself has been tested with synthetic fixtures,
 not deployed or validated on that device.
