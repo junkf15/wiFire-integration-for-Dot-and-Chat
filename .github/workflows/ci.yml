@@ -1,0 +1,27 @@
+name: Validate WiFIRE adapter
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check worker/index.js
+      - run: npm test
+      - run: npm run build
+      - run: npm run validate
+      - name: Check schema
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          db = sqlite3.connect(':memory:')
+          db.executescript(Path('drizzle/0000_wifire.sql').read_text())
+          assert db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('connections','samples')").fetchone()[0]==2
+          PY

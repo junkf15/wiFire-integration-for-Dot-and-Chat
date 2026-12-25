@@ -1,0 +1,7 @@
+{
+  "project_id": "REPLACE_WITH_YOUR_PRIVATE_SITE_PROJECT_ID",
+  "d1": "DB",
+  "capabilities": [
+    "mcp"
+  ]
+}
