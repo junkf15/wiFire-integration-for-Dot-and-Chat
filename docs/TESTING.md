@@ -77,3 +77,29 @@ sanitized fixture reproducing the observed issue, fix it on a feature branch,
 rerun the gates, and request approval. Avoid copying real credentials or
 identifiable device data into test fixtures. No automatically approved merges,
 no automatic production deployment.
+
+### Connected dashboard regression
+
+The dashboard fixture tests execute the actual embedded JS in a VM with a
+synthetic DOM and mock HTTP responses; test server routes independently for
+missing identity, wrong origin, invalid grill ID, owner-scoped history and
+missing connection. Verify successful first connection transitions to the
+dashboard and requests one read for a single grill, saved connection reloads
+stored samples only, multiple grills require selection, refresh labels fresh or
+failed results correctly, and disconnect clears the view. This is not a full
+visual/browser QA result. After approval/deployment, check the actual UI with an
+owner-authorized browser and compare one read against the native app.
+
+
+### In-chat dashboard acceptance
+
+The chat-widget tests use the actual static resource and VM simulated host/iframe
+bridge. Verify discovery/resource URI/MIME/UI metadata, no owner data in static
+HTML, authenticated render tool and bounded history, normalized extra settings,
+PiP request/fallback, host-parent origin, user-initiated live refresh and
+view-only timer teardown. The MCP contract parity test includes the render tool
+schema and UI metadata. This is protocol/fixture validation and not proof the
+current iOS ChatGPT, Dot or Codex host will render/floating-pin the widget.
+After owner-approved deployment, invoke in a private chat, verify rendered
+temperature and server history, try Keep visible, then invoke in a second
+authorized private chat and verify the same recent sample without fresh login.

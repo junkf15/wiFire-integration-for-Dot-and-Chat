@@ -77,7 +77,7 @@ path was deliberately excluded from the first release.
 6. **Normalize and record.** Normalize explicit F/C units to Fahrenheit, map
    operating modes, preserve missing/disconnected/invalid fields as null, and
    write only connected snapshots to an owner/grill-local sample table.
-7. **Dispatch.** The MCP tool catalog describes only the four supported tools.
+7. **Dispatch.** The MCP tool catalog describes five supported read/record/render tools.
    Call handlers use the verified owner, fixed tool allowlist and parameterized SQL.
 8. **UI / routing.** A lightweight private connection page uses same-origin POST
    requests; the server rejects missing identity or cross-origin requests before
@@ -112,9 +112,39 @@ bounds, not a single end-to-end service-level guarantee.
   requires a verified persistent service or explicit periodic scheduler.
 - **No speculative defaults:** unknown sensor/units are null, never an estimated
   zero or coerced Fahrenheit measurement.
-- **Small Worker:** no runtime dependencies, straightforward to review; test-only
+- **Small Worker:** no external deployed runtime dependency; build/test-only
   dependencies are dependency-locked in package-lock.json.
 
 See [DATA_MODEL.md](DATA_MODEL.md) for exact state mapping and database schema,
 [SECURITY.md](SECURITY.md) for the trust boundary, and [TESTING.md](TESTING.md)
 for what has and has not been verified.
+
+## Browser dashboard (post-login extension)
+
+The connected view calls same-origin POST /grills, /snapshot, and /history.
+Each route passes only validated arguments and the verified gateway owner to the
+same existing list_grills, get_live_snapshot, and get_cook_history dispatcher.
+No arbitrary tool selection, raw command inputs or duplicate implementation of
+physical telemetry exists. A saved connection restores the inventory and stored
+history without an automatic live sample; first successful connect with exactly
+one grill performs one initial sample. Multiple devices require explicit
+selection. Manual refresh captures a sample, history refresh never opens MQTT.
+Stale prior samples stay labeled as such; disconnect clears the browser view.
+
+
+## MCP Apps in-chat resource
+
+The new Worker source module `worker/chat-widget.js` contains static UI markup and
+a small MCP Apps postMessage JSON-RPC host bridge. The Worker advertises
+resources, associates render tool `open_cook_dashboard` with one resource URI,
+and returns structuredContent for that tool. No account data is in the static
+HTML. Existing data tools remain callable without remounting the view. The app
+asks the host for picture-in-picture mode on a user action; it respects
+host-reported availability and the returned mode. The selected owner-scoped
+device is validated by the server; ephemeral selection may be preserved in
+host widget state. Shared history lives in D1, not an iframe or conversation.
+
+The build uses the pinned development-only esbuild package to bundle both Worker
+source modules to one deployable ESM entry. No browser CDN/network connection or
+new deployed runtime library is needed. A client without MCP Apps support can
+still use the JSON text tool result.

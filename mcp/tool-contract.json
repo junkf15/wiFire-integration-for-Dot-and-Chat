@@ -2,7 +2,7 @@
     "schemaVersion": "1.0.0",
     "title": "WiFIRE Cook Monitor agent contract",
     "implementationVersion": "0.1.0",
-    "status": "Experimental device-read-only adapter; real hardware verification pending.",
+    "status": "Experimental device-read-only adapter; initial real telemetry cross-checked, repeated hardware validation ongoing.",
     "provenance": {
         "upstream": "https://github.com/johnvoipguy/Traeger-WiFire",
         "upstreamCommit": "8971c5b21864b4aca9b27d2f1c50c8fc01a161c4",
@@ -10,8 +10,8 @@
     },
     "notes": [
         "Illustrative examples use synthetic IDs and temperatures, not actual observations.",
-        "outputSchema documents decoded success payloads; the current server advertises input schemas and annotations, not these output schemas.",
-        "Actual tools/list is authoritative if contract and deployment disagree."
+        "Output schemas document decoded success payloads; the dashboard render tool also advertises its output schema. Legacy data tools return JSON text.",
+        "Actual tools/list is authoritative if contract and deployment disagree. Older stored samples can omit reported_settings."
     ],
     "transport": {
         "endpointPath": "/mcp",
@@ -25,6 +25,13 @@
             "-32700": "Parse error",
             "-32600": "Invalid request",
             "-32601": "Method not found"
+        },
+        "resources": {
+            "uri": "ui://wifire/cook-dashboard-v1.html",
+            "mimeType": "text/html;profile=mcp-app",
+            "preferredDisplayMode": "pip",
+            "availableDisplayModes": ["inline", "pip", "fullscreen"],
+            "note": "Host decides actual presentation. Persistent log is server-side, not global floating window across chats."
         }
     },
     "prerequisites": [
@@ -125,7 +132,12 @@
                         "temperature_f": 100,
                         "target_f": 145
                     }
-                ]
+                ],
+                "reported_settings": {
+                    "super_smoke": false,
+                    "keep_warm": false,
+                    "timer_seconds_remaining": null
+                }
             },
             "caveats": [
                 "Worker receipt time is not a device measurement timestamp.",
@@ -207,6 +219,127 @@
                 "Integer lookback clamped to 1–168 hours; default 12. Follow discovery input schema.",
                 "Latest 600 samples within lookback, returned in ascending receipt time.",
                 "Not Traeger cloud history, continuous monitoring or past-data reconstruction."
+            ]
+        },
+        {
+            "name": "open_cook_dashboard",
+            "title": "Open WiFIRE cook dashboard",
+            "description": "Render an in-chat WiFIRE dashboard with stored cook samples and read-only refresh controls. Use when the owner asks to open, pin, or view the grill dashboard in this conversation. A compatible host can keep it visible in picture-in-picture; otherwise it stays inline. No physical control.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "grill_id": {
+                        "type": "string",
+                        "description": "Optional ID from list_grills; omit for single grill or owner selection."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "configured": {
+                        "type": "boolean"
+                    },
+                    "grills": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "grill_id": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                }
+                            },
+                            "required": ["grill_id", "name"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "selected_grill_id": {
+                        "type": ["string", "null"]
+                    },
+                    "samples": {
+                        "type": "array",
+                        "maxItems": 20,
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "note": {
+                        "type": "string"
+                    },
+                    "grill_control": {
+                        "const": "disabled"
+                    }
+                },
+                "required": [
+                    "configured",
+                    "grills",
+                    "selected_grill_id",
+                    "samples",
+                    "note",
+                    "grill_control"
+                ],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false
+            },
+            "_meta": {
+                "ui": {
+                    "resourceUri": "ui://wifire/cook-dashboard-v1.html"
+                },
+                "openai/outputTemplate": "ui://wifire/cook-dashboard-v1.html"
+            },
+            "upstreamActivity": "Read authenticated owner connection and inventory, then local stored history; not a fresh grill sample.",
+            "sideEffects": "May refresh encrypted auth; no grill or sample change.",
+            "exampleArguments": {},
+            "exampleDecodedResult": {
+                "configured": true,
+                "grills": [
+                    {
+                        "grill_id": "example-grill",
+                        "name": "Example grill"
+                    }
+                ],
+                "selected_grill_id": "example-grill",
+                "samples": [
+                    {
+                        "grill_id": "example-grill",
+                        "name": "Example grill",
+                        "received_at": "2026-01-01T18:30:00.000Z",
+                        "connected": true,
+                        "mode": "Manual Cook",
+                        "reported_units": "F",
+                        "grill_f": 227,
+                        "setpoint_f": 225,
+                        "pellets_pct": 45,
+                        "probes": [
+                            {
+                                "channel": "W1",
+                                "connected": true,
+                                "temperature_f": 100,
+                                "target_f": 145
+                            }
+                        ],
+                        "reported_settings": {
+                            "super_smoke": false,
+                            "keep_warm": false,
+                            "timer_seconds_remaining": null
+                        }
+                    }
+                ],
+                "note": "Sampled readings only; gaps and no data are not evidence of grill status.",
+                "grill_control": "disabled"
+            },
+            "caveats": [
+                "MCP Apps host renders linked resource, if supported; otherwise text result.",
+                "Host may choose inline or fullscreen rather than picture-in-picture.",
+                "History is shared owner-scoped D1 data across authorized chats.",
+                "Widget live refresh calls get_live_snapshot explicitly; optional log refresh reads existing records only."
             ]
         },
         {
@@ -355,6 +488,24 @@
                     "items": {
                         "$ref": "#/$defs/probe"
                     }
+                },
+                "reported_settings": {
+                    "type": "object",
+                    "properties": {
+                        "super_smoke": {
+                            "type": ["boolean", "null"]
+                        },
+                        "keep_warm": {
+                            "type": ["boolean", "null"]
+                        },
+                        "timer_seconds_remaining": {
+                            "type": ["number", "null"],
+                            "minimum": 0,
+                            "maximum": 86400
+                        }
+                    },
+                    "required": ["super_smoke", "keep_warm", "timer_seconds_remaining"],
+                    "additionalProperties": false
                 }
             },
             "required": [

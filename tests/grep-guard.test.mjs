@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 const root = resolve(".");
 const guard = join(root, "scripts/check-source.sh");
 const source = readFileSync(join(root, "worker/index.js"), "utf8");
+const widget = readFileSync(join(root, "worker/chat-widget.js"), "utf8");
 const manifest = readFileSync(join(root, ".openai/hosting.json"), "utf8");
 /**
  * Materialize a temporary copy of the production source and public manifest.
@@ -25,6 +26,7 @@ function runFixture(extra, manifestText = manifest) {
         mkdirSync(join(dir, "worker"));
         mkdirSync(join(dir, ".openai"));
         writeFileSync(join(dir, "worker/index.js"), source + "\n" + extra);
+        writeFileSync(join(dir, "worker/chat-widget.js"), widget);
         writeFileSync(join(dir, ".openai/hosting.json"), manifestText);
         return spawnSync("bash", [guard, dir], { encoding: "utf8" });
     } finally {

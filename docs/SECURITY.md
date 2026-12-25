@@ -76,3 +76,23 @@ parameters containing account tokens, production credential fixtures or live
 device requests in CI. Review all user-facing text for clarity about unofficial
 upstream service, credential handling, no guarantees and physical supervision.
 Document and test threat cases before any explicitly supervised hardware trial.
+
+The connected dashboard adds same-origin authenticated POST routes /grills,
+/snapshot, and /history. The grill ID must match the documented restricted
+alphabet/length; snapshot revalidates it against the authenticated account
+inventory. History remains owner-filtered. The route never takes an owner,
+credential or arbitrary operation name from the browser. The UI constructs
+elements and sets textContent; no HTML insertion of user/device strings, no
+browser-local token persistence, and no automatic periodic polling. A failed live
+read labels any earlier displayed values as not current.
+
+
+The inline MCP App resource is static HTML. All telemetry arrives over the host
+bridge from authenticated tools (not direct WiFIRE requests from the iframe).
+The bridge accepts only messages whose source is the parent host, correlates
+JSON-RPC replies, restricts callable data tool names, uses textContent for
+device names/data and bounded timers; no credentials or signed URLs enter the
+widget or its persistent selection state. Optional view-only log refresh stops
+on hidden view or teardown and does not trigger device reads. User-requested
+manual live refresh records only an observation. Host display-mode support
+is separate from authorization or device safety.

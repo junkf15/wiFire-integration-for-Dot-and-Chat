@@ -258,7 +258,7 @@ Sample error:
 
 | Desired operation | Current MCP availability | Response / next step |
 | --- | --- | --- |
-| Read chamber, probe, target, pellet level, mode | Implemented, live hardware unverified | Snapshot or explicit error |
+| Read chamber, probe, target, pellet level, mode | Implemented; first native-app comparison succeeded | Snapshot or explicit error |
 | Read historical samples | Implemented | Sample list and gap caveat |
 | Change chamber setpoint | **Not implemented** | Unsupported tool; user adjusts in native app |
 | Set probe alert/target or cooking timer | **Not implemented** | Unsupported tool; user adjusts in native app |
@@ -272,3 +272,49 @@ name. The proposed supervised control architecture and acceptance gates live in
 [CONTROL_ROADMAP.md](docs/CONTROL_ROADMAP.md). Use external/local safety and
 native Traeger alarms; never rely on AI or this integration for safe unattended
 operation, emergency response or food-temperature certification.
+
+## 6. Browser dashboard and MCP relationship
+
+The private connected browser page is a view of the existing data operations,
+not an additional MCP tool surface. Its owner-authenticated same-origin POST
+routes delegate /grills to list_grills, /snapshot to get_live_snapshot, and
+/history to get_cook_history, using the same data schema and owner scope. No
+change to the MCP machine-readable contract is needed. On reload the page shows
+local history without fetching fresh telemetry; a successful new sign-in with a
+single grill requests one sample. Manual refresh requests the next fresh
+observation. The UI never exposes or sends device setting changes.
+
+## 7. open_cook_dashboard and in-chat persistence
+
+Invoke **open_cook_dashboard** in whichever authorized private ChatGPT or
+compatible MCP Apps conversation should contain the view. Arguments:
+`{}` or optionally `{"grill_id":"example-grill"}` with a valid account-owned grill ID.
+It checks the saved connection, owner inventory and latest 20 stored samples (12-hour
+lookback) for the selected grill; it does not take a new device reading by itself.
+Return data comes in both a structuredContent object (render tool) and standard
+JSON text result. The static resource `ui://wifire/cook-dashboard-v1.html` is
+linked via `_meta.ui.resourceUri`, advertised through resources/list and served
+through resources/read with `text/html;profile=mcp-app`.
+
+Decoded output includes configured flag, account grills, selected_grill_id (or null),
+samples, note and grill_control="disabled". A new invocation receives the same
+owner-scoped server history, not separate chat-local telemetry. Other chat participants
+should not receive private device data unless the owner chooses that audience.
+Click **Read live** to take a fresh sample; **Refresh log** reads recorded history.
+Optional, user-enabled one-minute auto-refresh reads only the existing log for
+up to 30 minutes and stops on hidden view, teardown, error or expiry. It is not
+continuous sampling of the physical grill.
+
+The widget advertises inline, pip and fullscreen; its preferred mode is PiP.
+The **Keep visible (PiP)** button requests host presentation on a user action.
+The host decides the actual mode. Some mobile clients present fullscreen or only
+inline, and some hosts do not yet offer floating mode. Neither a permanent global
+overlay across different chats nor persistence after closing the host is guaranteed.
+Widget presentation state is optional and limited to a selected grill ID.
+Authoritative readings remain on the authenticated server.
+
+New reported settings are observations only: `reported_settings.super_smoke`,
+`keep_warm` (boolean or null), `timer_seconds_remaining` (number or null). These
+are upstream source-informed mappings, not yet live-compared on every model.
+Historical snapshots before this change may omit the additional settings object.
+Nothing added to the in-chat widget enables physical grill changes.
