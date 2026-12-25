@@ -5,6 +5,7 @@
  * Native Traeger controls and onsite supervision always take precedence.
  */
 import { encodeAdjustment, submitAdjustment } from "./control-transport.js";
+import { knownGrillModel, resolveModelLimits } from "./model-limits.js";
 
 export class ControlRefusal extends Error {}
 
@@ -17,7 +18,7 @@ const fresh = n => typeof n === "number" && Number.isFinite(n);
  * device clock is accepted only if epoch seconds plausibly close to receipt.
  * Missing or invalid device limits/clock prevent real writes, not reads.
  */
-export function controlObservation(raw, receipt) {
+export function controlObservation(raw, receipt, inventoryModel = null, confirmedModel = null) {
     const status = raw?.status ?? {}, limits = raw?.limits ?? {};
     const n = v => (typeof v === "number" || (typeof v === "string" && v.trim())) && Number.isFinite(Number(v)) ? Number(v) : null;
     const time = n(status.time);
@@ -25,7 +26,8 @@ export function controlObservation(raw, receipt) {
         ? new Date(time * 1000).toISOString() : null;
     const faults = [status.error, status.error_code, status.fault].filter(v => v !== null && v !== undefined);
     const noReportedFault = faults.every(v => v === false || v === 0 || v === "0" || v === "");
-    return { device_at: deviceTime, min_f: n(status.units)===1?n(limits.min_grill_temp):null, max_f: n(status.units)===1?n(limits.max_grill_temp):null,
+    return { device_at: deviceTime,
+        ...resolveModelLimits(limits.min_grill_temp,limits.max_grill_temp,n(status.units)===1,inventoryModel,confirmedModel),
         reported_fault: !noReportedFault };
 }
 
@@ -36,7 +38,7 @@ export function controlObservation(raw, receipt) {
  * Output: immutable normalized local proposal. No external calls.
  */
 export function parseAdjustment(args) {
-    const {grill_id, kind, value, probe_channel, resume_f} = args;
+    const {grill_id, kind, value, probe_channel, resume_f, confirmed_model} = args;
     if (typeof grill_id !== "string" || !/^[\w.-]{1,128}$/.test(grill_id))
         throw new ControlRefusal("Choose a grill from the account inventory.");
     if (typeof probe_channel !== "string" || !probe_channel || probe_channel.length > 100)
@@ -45,7 +47,10 @@ export function parseAdjustment(args) {
     if (kind === "keep_warm" && value === false &&
         (!Number.isInteger(resume_f) || resume_f < 165 || resume_f > 350 || resume_f % 5 !== 0))
         throw new ControlRefusal("Confirm the expected native cooking temperature before resuming from Keep Warm.");
-    return {grill_id, kind, value, probe_channel, resume_f:kind==="keep_warm"&&!value?resume_f:null};
+    if(confirmed_model!==undefined&&confirmed_model!==null&&!knownGrillModel(confirmed_model))
+        throw new ControlRefusal("Confirmed model is not in the manufacturer-verified trial catalog.");
+    return {grill_id, kind, value, probe_channel, resume_f:kind==="keep_warm"&&!value?resume_f:null,
+        confirmed_model:knownGrillModel(confirmed_model)?.model??null};
 }
 
 /**
@@ -62,9 +67,9 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
         !fresh(t) || t > now + 1000 || now - t > 30000 ||
         !fresh(device) || device > now + 10000 || now - device > 120000 ||
         !fresh(snapshot.grill_f) || !fresh(snapshot.setpoint_f) ||
-        obs.reported_fault !== false || !fresh(obs.min_f) || !fresh(obs.max_f) ||
+        obs.reported_fault !== false || !["device","device_and_manufacturer","manufacturer_inventory_model","manufacturer_owner_confirmed_model"].includes(obs.limit_source) || !fresh(obs.min_f) || !fresh(obs.max_f) ||
         obs.min_f >= obs.max_f || obs.min_f > snapshot.setpoint_f || obs.max_f < snapshot.setpoint_f)
-        throw new ControlRefusal("Manual cook, fresh device clock, Fahrenheit, plausible actual/setpoint and reported limits are required.");
+        throw new ControlRefusal("Manual cook, fresh device clock, Fahrenheit, plausible actual/setpoint and trustworthy device or manufacturer-verified model limits are required.");
     // In addition to native limits, this first trial is limited to 165–350°F,
     // with ≤25°F per temperature change and no known low hopper or major swing.
     if (snapshot.setpoint_f < 165 || snapshot.setpoint_f > 350 ||
@@ -81,6 +86,7 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
     if (baseline && (snapshot.setpoint_f !== baseline.setpoint_f ||
         flags.super_smoke !== baseline.reported_settings.super_smoke ||
         flags.keep_warm !== baseline.reported_settings.keep_warm ||
+        obs.model !== baseline.control_observation.model || obs.min_f !== baseline.control_observation.min_f || obs.max_f !== baseline.control_observation.max_f ||
         device <= Date.parse(baseline.control_observation.device_at)))
         throw new ControlRefusal("State changed or device clock did not advance. Prepare a new proposal.");
     if (plan.kind === "temperature") {
@@ -113,6 +119,9 @@ export function verifiedReadback(plan, before, after, now = Date.now()) {
         if (!after?.connected || after.mode !== "Manual Cook" || after.reported_units !== "F" ||
             !fresh(after.grill_f) || !fresh(after.setpoint_f) || after.setpoint_f<165 || after.setpoint_f>350 ||
             after.control_observation?.reported_fault !== false ||
+            after.control_observation?.model!==before.control_observation?.model ||
+            after.control_observation?.min_f!==before.control_observation?.min_f ||
+            after.control_observation?.max_f!==before.control_observation?.max_f ||
             !fresh(Date.parse(after.received_at)) || now-Date.parse(after.received_at)>30000 ||
             !fresh(Date.parse(after.control_observation?.device_at)) ||
             Date.parse(after.control_observation.device_at)<=Date.parse(before.control_observation.device_at) ||
@@ -135,7 +144,7 @@ function publicPlan(row, enabled, now) {
     const plan = JSON.parse(row.proposal), baseline = JSON.parse(row.baseline);
     return {enabled, plan:{id:row.plan_id,status:["pending","approved"].includes(row.status)&&row.expires_ms<=now?"expired":row.status,
         expires_at:new Date(row.expires_ms).toISOString(),requested:plan,
-        baseline:{received_at:baseline.received_at,setpoint_f:baseline.setpoint_f,reported_settings:baseline.reported_settings},
+        baseline:{received_at:baseline.received_at,setpoint_f:baseline.setpoint_f,reported_settings:baseline.reported_settings,control_observation:baseline.control_observation},
         result:row.result?JSON.parse(row.result):null}};
 }
 
@@ -161,7 +170,7 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
         const previous=await latest();
         if (previous && ["executing","uncertain"].includes(previous.status))
             throw new ControlRefusal("Prior adjustment outcome is uncertain or in progress. Check native controller before clearing.");
-        const {snapshot}=await deps.readFresh(id);
+        const {snapshot}=await deps.readFresh(id,plan.confirmed_model);
         const preparedAt=deps.now?.()??Date.now();
         if (validateAdjustment(plan,snapshot,preparedAt)) return {enabled,plan:null,note:"Already at requested setting. No command necessary."};
         if(plan.kind==="keep_warm" && !plan.value && snapshot.reported_settings.keep_warm){
@@ -218,7 +227,7 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
     if(claimed.meta?.changes!==1)throw new ControlRefusal("Another adjustment, unresolved outcome or minimum dwell blocks this request.");
     let status,result,mayHaveSent=false;
     try {
-        const {snapshot,auth}=await deps.readFresh(id);
+        const {snapshot,auth}=await deps.readFresh(id,plan.confirmed_model);
         const checkNow=deps.now?.()??Date.now();
         if(checkNow>=row.expires_ms || validateAdjustment(plan,snapshot,checkNow,baseline))
             throw new ControlRefusal("Proposal expired or setting already changed. No command sent.");
@@ -226,7 +235,7 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
         // timeouts. No automatic retry regardless of provider response.
         mayHaveSent=true;
         await (deps.submit??submitAdjustment)(id,auth.idToken,plan.kind,plan.value);
-        const {snapshot:after}=await deps.readFresh(id);
+        const {snapshot:after}=await deps.readFresh(id,plan.confirmed_model);
         status=verifiedReadback(plan,snapshot,after,deps.now?.()??Date.now())?"verified":"uncertain";
         result={message:status==="verified"?"Requested setting independently reported after the write. Check native controller.":"Write acknowledgement received, but matching fresh read-back not confirmed. Check native controller; no retry.",
             observed:{received_at:after.received_at,setpoint_f:after.setpoint_f,reported_settings:after.reported_settings}};

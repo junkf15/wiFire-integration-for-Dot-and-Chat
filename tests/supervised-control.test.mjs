@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
+import { resolveModelLimits } from "../worker/model-limits.js";
 import { encodeAdjustment, submitAdjustment } from "../worker/control-transport.js";
 import { controlObservation, parseAdjustment, validateAdjustment, verifiedReadback, controlAction } from "../worker/supervised-control.js";
 
@@ -16,7 +17,7 @@ const sample=(t,extra={})=>({
     received_at:new Date(t).toISOString(),grill_f:225,setpoint_f:225,pellets_pct:50,
     probes:[{channel:"p0",connected:true,temperature_f:100,target_f:145}],
     reported_settings:{super_smoke:false,keep_warm:false,timer_seconds_remaining:null},
-    control_observation:{device_at:new Date(t).toISOString(),min_f:165,max_f:500,reported_fault:false},
+    control_observation:{device_at:new Date(t).toISOString(),min_f:165,max_f:500,limit_source:"device",model:null,reported_fault:false},
     ...extra,
 });
 /** D1-compatible fixture wraps a real in-memory SQLite statement. */
@@ -178,4 +179,22 @@ test("Concurrent requests cannot consume an approved proposal twice",async()=>{
     const results=await Promise.allSettled([f.call("apply",{plan_id:p.id}),f.call("apply",{plan_id:p.id})]);
     assert.equal(results.filter(x=>x.status==="fulfilled").length,1);
     assert.equal(f.sent.length,1);
+});
+
+test("Ironwood XL exact verified catalog safely fills missing/zero limits, preserves raw values",()=>{
+    const p=resolveModelLimits(null,0,true,"Ironwood XL");
+    assert.deepEqual([p.reported_min_f,p.reported_max_f,p.min_f,p.max_f,p.limit_source],[null,0,165,500,"manufacturer_inventory_model"]);
+    assert.equal(resolveModelLimits(null,0,true,null,"Ironwood XL").limit_source,"manufacturer_owner_confirmed_model");
+    const intersect=resolveModelLimits(190,300,true,"Ironwood XL");
+    assert.deepEqual([intersect.min_f,intersect.max_f,intersect.limit_source],[190,300,"device_and_manufacturer"]);
+    assert.equal(resolveModelLimits(null,0,true,"Other model","Ironwood XL").max_f,null);
+    assert.equal(resolveModelLimits(300,200,true,"Ironwood XL").max_f,null);
+    assert.equal(resolveModelLimits(165,-1,true,"Ironwood XL").max_f,null);
+    assert.equal(resolveModelLimits(null,0,false,"Ironwood XL").max_f,null);
+    assert.equal(resolveModelLimits(null,0,true,"Ironwood").max_f,null);
+    assert.equal(resolveModelLimits("bad",0,true,"Ironwood XL").max_f,null);
+    const plan=parseAdjustment({...request,confirmed_model:"Ironwood XL",value:285});
+    const snapshot=sample(start,{setpoint_f:275,grill_f:282,control_observation:{...p,device_at:new Date(start).toISOString(),reported_fault:false}});
+    assert.equal(validateAdjustment(plan,snapshot,start),false);
+    assert.throws(()=>validateAdjustment({...plan,value:310},snapshot,start),/within 25/);
 });

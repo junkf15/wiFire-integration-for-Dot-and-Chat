@@ -89,6 +89,7 @@ export const WIDGET_HTML = `<!doctype html>
         <details>
             <summary>Supervised adjustment proposal</summary>
             <p class="muted">Prepare one exact change here, then use the private dashboard to review and authorize it onsite. No command is sent by this widget.</p>
+            <label for="control-model">Confirmed native model (optional)</label><select id="control-model"><option value="">Use account model</option><option value="Ironwood XL">Ironwood XL</option></select>
             <label for="control-probe">Confirmed probe channel</label><input id="control-probe" />
             <label for="control-kind">Setting</label><select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option></select>
             <label for="control-temp">Setpoint °F / resume °F for Keep Warm off</label><input id="control-temp" type="number" min="165" max="350" step="5" value="225" />
@@ -391,6 +392,7 @@ export const WIDGET_HTML = `<!doctype html>
             args.kind=byId("control-kind").value;
             args.value=args.kind==="temperature"?Number(byId("control-temp").value):byId("control-switch").value==="true";
             args.probe_channel=byId("control-probe").value.trim();
+            if(byId("control-model").value)args.confirmed_model=byId("control-model").value;
             if(args.kind==="keep_warm"&&!args.value)args.resume_f=Number(byId("control-temp").value);
         }
         const r=await serverTool(prepare?"prepare_grill_adjustment":"get_grill_adjustment",args);

@@ -72,12 +72,12 @@ Keep all auth credentials and owner-specific IDs out of public source.
 - Manual Cook only; not starting, preheating, custom cooking, cooling or
   offline. Current source unit must be Fahrenheit. Require trustworthy
   epoch device clock near receipt, advancing between preparation/preflight
-  and readback, explicit vendor model limits and known switch flags.
+  and readback, trustworthy effective device/model limits and known switch flags.
 - Connected selected probe must report plausibly; connected chamber and
   setpoint must be available. Reject recognized positive fault indications,
   substantial chamber/setpoint discrepancy or known pellet level ≤15%.
   Absence of mapped fault indication is not proof that no faults exist.
-- Setpoint trial envelope 165–350°F inside model-reported limits; direct
+- Setpoint trial envelope 165–350°F inside independently established model/device limits; direct
   temperature change ≤25°F per adjustment, Keep Warm off. No raising above
   or lowering below trial envelope. If Super Smoke is on, stay within
   185–225°F until explicitly disabled.
@@ -88,7 +88,7 @@ Keep all auth credentials and owner-specific IDs out of public source.
   reported previous setpoint or a preceding verified enable proposal's
   baseline, and fall within the trial/model bounds. Otherwise use native
   controller, not the experimental adapter.
-- No actual grill write if source time/model metadata are absent; that is
+- No actual grill write if source time/model limit evidence is absent; that is
   a deliberate safety refusal. An HTTP 2xx is merely acknowledgement.
 - While Keep Warm is on, estimated cook completion is suppressed. A
   change in reported Super Smoke state resets the recent heating fit.
@@ -116,3 +116,27 @@ exercise each supported setting on/off in separate proposals. If any check
 fails, disarm and use native controls. Leave runtime disabled after the
 trial pending acceptance. Never test by changing an active meal without
 specific owner authorization.
+
+## Missing native limit fields: exact model corroboration
+
+Some firmware returns zero or absent temperature metadata. This is not a
+usable device limit. The adapter now keeps `reported_min_f` and
+`reported_max_f` as actually reported and separately computes effective
+`min_f`/`max_f`, recording `limit_source`, model name and manufacturer URL.
+The initial reviewed profile is the exact Ironwood XL model:
+[Traeger Ironwood XL specifications](https://www.traeger.com/pellet-grills/ironwood-xl)
+document 165–500°F. An authenticated account inventory model name exactly
+matching this catalog entry establishes identity. If the inventory omits
+its model name, an onsite owner can confirm the exact Ironwood XL model for
+one proposal using the native product/label; it never substitutes for a
+different returned inventory name. No fuzzy matching, nickname match or
+generic factory default.
+
+Any positive native limits still intersect (can only narrow) the documented
+range; contradictory, malformed, negative or conflicting model information
+fails closed. The supervised conservative 165–350°F envelope, 25°F max step,
+5°F increments, active manual mode, advancing timestamps, connected selected
+probe, runtime gate, exact browser authorization, atomic claim, dwell and
+readback remain unchanged. This resolves missing/zero metadata without
+asserting a nonexistent device-reported range. A model profile is not
+evidence of successful physical write.

@@ -372,3 +372,12 @@ independent later state is "verified"; "uncertain" means use native app,
 never retry. `revoke_grill_adjustment` cancels an unconsumed proposal.
 No ignition, shutdown, arbitrary commands, global or autonomous control.
 For exact bounds and live acceptance see [supervised controls](docs/SUPERVISED_CONTROLS.md).
+
+If raw WiFIRE limits are missing or zero, use only the exact independently
+documented model profile. The initial catalog is Ironwood XL (165–500°F per
+Traeger product specs); actual supervised envelope remains 165–350°F and
+≤25°F step. Account inventory supplies model name where available. If absent,
+optional `confirmed_model` in the proposal must be directly confirmed by
+onsite owner as the exact native model; any conflicting returned model blocks
+the proposal. Raw and effective limits and their provenance remain distinct.
+No change to approval or runtime requirements.

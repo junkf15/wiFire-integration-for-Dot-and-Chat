@@ -14,7 +14,8 @@
         "Actual tools/list is authoritative if contract and deployment disagree. Older stored samples can omit reported_settings.",
         "Older samples omit weather; null weather means not configured or unavailable. No precise coordinates or owner identity in sample payloads.",
         "Only a separate owner-approved runtime trial and exact onsite browser authorization allow a physical adjustment. MCP approval unavailable; no autonomous control.",
-        "Current physical adjustment mappings source-informed and tested with fixtures only; no real-device write has been verified. Keep Warm pauses modeled ETA; Super Smoke changes reset the fit."
+        "Current physical adjustment mappings source-informed and tested with fixtures only; no real-device write has been verified. Keep Warm pauses modeled ETA; Super Smoke changes reset the fit.",
+        "Reported min/max may be missing/zero; effective bounds may come from exact manufacturer-documented Ironwood XL identity, with raw fields retained and positive device bounds always intersected. Conflicting or unknown models fail closed. No generic defaults or broader trial envelope."
     ],
     "transport": {
         "endpointPath": "/mcp",
@@ -70,6 +71,12 @@
                                     "type": "string"
                                 },
                                 "name": {
+                                    "type": "string"
+                                },
+                                "model_name": {
+                                    "type": "string"
+                                },
+                                "model_number": {
                                     "type": "string"
                                 }
                             },
@@ -727,6 +734,10 @@
                         "type": "string",
                         "description": "User-confirmed connected probe channel."
                     },
+                    "confirmed_model": {
+                        "type": "string",
+                        "description": "Optional exact model independently confirmed by owner; only reviewed manufacturer profile supported and inventory conflicts fail closed."
+                    },
                     "resume_f": {
                         "type": "integer",
                         "minimum": 165,
@@ -1015,6 +1026,12 @@
                                     "type": "string"
                                 },
                                 "name": {
+                                    "type": "string"
+                                },
+                                "model_name": {
+                                    "type": "string"
+                                },
+                                "model_number": {
                                     "type": "string"
                                 }
                             },
@@ -1377,13 +1394,48 @@
                         },
                         "reported_fault": {
                             "type": "boolean"
+                        },
+                        "reported_min_f": {
+                            "type": [
+                                "number",
+                                "null"
+                            ]
+                        },
+                        "reported_max_f": {
+                            "type": [
+                                "number",
+                                "null"
+                            ]
+                        },
+                        "limit_source": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "model": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "manufacturer_url": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
                         }
                     },
                     "required": [
                         "device_at",
                         "min_f",
                         "max_f",
-                        "reported_fault"
+                        "reported_fault",
+                        "reported_min_f",
+                        "reported_max_f",
+                        "limit_source",
+                        "model",
+                        "manufacturer_url"
                     ],
                     "additionalProperties": false
                 }
