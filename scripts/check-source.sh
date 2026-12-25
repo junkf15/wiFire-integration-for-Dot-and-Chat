@@ -24,10 +24,10 @@ reject_matches() {
   esac
 }
 
-reject_matches "No device-command endpoint or control method" '(/commands([/"?]|$)|send_command|shutdown_grill|set_temperature|set_probe_temperature|remote_ignit)' worker/index.js worker/chat-widget.js
-reject_matches "No TLS verification bypass" 'rejectUnauthorized[[:space:]]*:[[:space:]]*false|CERT_NONE|check_hostname[[:space:]]*=[[:space:]]*False|NODE_TLS_REJECT_UNAUTHORIZED' worker/index.js worker/chat-widget.js
-reject_matches "No fixed private deployment identifier" 'appgprj_[a-zA-Z0-9]+|[a-zA-Z0-9-]+\.[a-zA-Z0-9-]+\.chatgpt\.site' worker/index.js worker/chat-widget.js .openai/hosting.json
-reject_matches "No hard-coded key, raw JWT, or password literal" "-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----|AKIA[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}|AUTH_ENCRYPTION_KEY[[:space:]]*[:=][[:space:]]*['\"][A-Za-z0-9+/]{40,}|PASSWORD[[:space:]]*:[[:space:]]*['\"][^'\"]{4,}" worker/index.js worker/chat-widget.js .openai/hosting.json
+reject_matches "No device-command endpoint or control method" '(/commands([/"?]|$)|send_command|shutdown_grill|set_temperature|set_probe_temperature|remote_ignit)' worker/*.js
+reject_matches "No TLS verification bypass" 'rejectUnauthorized[[:space:]]*:[[:space:]]*false|CERT_NONE|check_hostname[[:space:]]*=[[:space:]]*False|NODE_TLS_REJECT_UNAUTHORIZED' worker/*.js
+reject_matches "No fixed private deployment identifier" 'appgprj_[a-zA-Z0-9]+|[a-zA-Z0-9-]+\.[a-zA-Z0-9-]+\.chatgpt\.site' worker/*.js .openai/hosting.json
+reject_matches "No hard-coded key, raw JWT, or password literal" "-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----|AKIA[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}|AUTH_ENCRYPTION_KEY[[:space:]]*[:=][[:space:]]*['\"][A-Za-z0-9+/]{40,}|PASSWORD[[:space:]]*:[[:space:]]*['\"][^'\"]{4,}" worker/*.js .openai/hosting.json
 # Keep the official upstream hostname and literal read-only subscription topic visible.
 grep -Fq 'https://mobile-iot-api.iot.traegergrills.io' worker/index.js
 grep -Fq 'prod/thing/update/' worker/index.js

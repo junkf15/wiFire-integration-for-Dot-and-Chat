@@ -148,3 +148,13 @@ The build uses the pinned development-only esbuild package to bundle both Worker
 source modules to one deployable ESM entry. No browser CDN/network connection or
 new deployed runtime library is needed. A client without MCP Apps support can
 still use the JSON text tool result.
+
+## Cook analysis and weather enrichment
+
+The shared `worker/cook-analytics.js` implementation segments owner-scoped
+history into inferred windows, builds the nonlinear probe model and renders
+a safe SVG in the private browser and compatible MCP App host. The analysis
+tool computes the same model on the server. Optional D1 weather settings are
+owner/grill scoped; `worker/weather.js` only requests Open-Meteo current model
+conditions via fixed host and rounded coordinates. Failure does not block
+a connected sample. See [cook analytics](COOK_ANALYTICS.md).

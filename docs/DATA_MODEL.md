@@ -77,7 +77,7 @@ persisted. A disconnect deletes this owner's row; it does not remove samples.
 
 Index `samples_owner_grill_time(user_id, grill_id, observed_at)` supports scoped
 lookback queries. The adapter inserts only when `connected=true`. History uses
-parameterized owner, grill ID and earliest UTC time, latest 600 rows, then returns
+parameterized owner, grill ID, earliest and latest UTC time, latest 600 rows, then returns
 ascending time order. Current schema does not deduplicate observation timestamps
 or automatically expire old samples. Retention/frequency are future design
 decisions, not implemented settings. The history API is not a full database export.
@@ -110,3 +110,21 @@ A disconnected grill returns null for these fields. Older stored JSON will lack
 this optional object, so readers must tolerate omission. No schema migration is
 necessary because normalized snapshots are stored as JSON. These fields report
 state, not an acknowledged command or permission to change it.
+
+## Optional weather metadata (migration 0001)
+
+The separate `weather_config` table keys coarse latitude and longitude by
+verified owner and grill ID. Enable, status, and disable operate only on the
+authenticated owner's account inventory and never change physical settings.
+The additive migration does not modify earlier rows. When configured,
+a successful connected sample may include `weather`:
+
+- `source`: Open-Meteo current model.
+- `valid_at`: UTC model valid time.
+- `temperature_f`: valid modeled outdoor temperature.
+- `relative_humidity_pct`: valid modeled RH.
+
+Null/omitted weather is unavailable or not captured. Coordinates do not
+appear in the sample payload; prior samples are not backfilled. Cook windows
+and forecasts are computed from selected samples on demand, not stored as
+observed values. See [model and comparison rules](COOK_ANALYTICS.md).

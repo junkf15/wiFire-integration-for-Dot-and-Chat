@@ -4,6 +4,8 @@
  * The iframe never fetches Traeger, stores tokens or changes a physical setting.
  * All data comes through authenticated server tools invoked by the host.
  */
+import { ANALYTICS_SCRIPT } from "./cook-analytics.js";
+
 export const WIDGET_URI = "ui://wifire/cook-dashboard-v1.html";
 
 export const WIDGET_META = {
@@ -83,6 +85,17 @@ export const WIDGET_HTML = `<!doctype html>
         <h3>Probes / reported settings</h3>
         <div id="probes" class="metrics"></div>
         <p id="settings" class="muted"></p>
+        <h3>Temperature history &amp; finish forecast</h3>
+        <label for="history-end">History ending (local time)</label>
+        <input id="history-end" type="datetime-local" />
+        <label for="history-hours">Lookback hours (1–168)</label>
+        <input id="history-hours" type="number" min="1" max="168" value="24" />
+        <label for="cook-window">Inferred cook window</label> <select id="cook-window"></select>
+        <label for="forecast-target">Forecast target °F (display only)</label>
+        <input id="forecast-target" type="number" min="32" max="300" placeholder="Reported target" />
+        <div id="cook-analytics"></div>
+                <details><summary>Compare recorded cook windows</summary><div id="cook-comparison" class="history"></div></details>
+        <p class="muted">Set optional coarse outdoor weather capture on the private webpage. Weather is recorded with samples.</p>
         <details open>
             <summary>Recent cook log</summary>
             <div class="history"><table><thead><tr><th>Receipt time</th><th>Grill</th><th>Probes</th></tr></thead><tbody id="rows"></tbody></table></div>
@@ -100,7 +113,31 @@ export const WIDGET_HTML = `<!doctype html>
     let nextId = 1;
     let initialized = false, hostContext = {}, initialResult = null;
     let busy = false, autoTimer = null, autoUntil = 0;
-    let currentGrills = [], activeGrill = "", latestSamples = [];
+    let currentGrills = [], activeGrill = "", latestSamples = [], cookGroups = [], mostRecentActive = false;
+    ${ANALYTICS_SCRIPT}
+    /** Render selected recorded cook and display-only forecast target. */
+    function drawAnalytics() {
+        const raw = byId("forecast-target").value;
+        const n = raw === "" ? null : Number(raw);
+        renderCookAnalytics(byId("cook-analytics"),cookGroups[Number(byId("cook-window").value)]??[],
+            Number.isFinite(n)&&n>=32&&n<=300?n:null,
+            !byId("history-end").value && Number(byId("cook-window").value)===cookGroups.length-1 && mostRecentActive);
+    }
+    /** Select inferred windows without mixing unrelated cook samples. */
+    function updateAnalytics(samples) {
+        const old=cookGroups[Number(byId("cook-window").value)]?.[0]?.received_at;
+        cookGroups=cookWindows(samples);
+        mostRecentActive=["Manual Cook","Custom Cook"].includes(samples.at(-1)?.mode);
+        renderCookComparison(byId("cook-comparison"),cookGroups);
+        const picker=byId("cook-window");picker.replaceChildren();
+        for(let i=0;i<cookGroups.length;i++){
+            const g=cookGroups[i],option=el("option",when(g[0].received_at)+" – "+when(g.at(-1).received_at));
+            option.value=String(i);picker.append(option);
+        }
+        const prior=cookGroups.findIndex(g=>g[0]?.received_at===old);
+        picker.value=String(prior>=0?prior:Math.max(0,cookGroups.length-1));
+        drawAnalytics();
+    }
 
     /** Send a JSON-RPC request to the parent and resolve its matching result. */
     function rpc(method, params) {
@@ -225,6 +262,7 @@ export const WIDGET_HTML = `<!doctype html>
     /** Draw the recent recorded rows newest-first, without filling gaps. */
     function drawHistory(samples) {
         latestSamples = Array.isArray(samples) ? samples : [];
+        updateAnalytics(latestSamples);
         const tbody = byId("rows");
         tbody.replaceChildren();
         for (const sample of latestSamples.slice(-10).reverse()) {
@@ -263,7 +301,7 @@ export const WIDGET_HTML = `<!doctype html>
         select.value = activeGrill;
         drawHistory(activeGrill === data.selected_grill_id ? data.samples : []);
         draw(latestSamples.at(-1), "Most recent recorded sample");
-        byId("state").textContent = "Account connected · " + (activeGrill ? "stored log available; read live for a new sample." : "select a grill.");
+        byId("state").textContent = "Account connected · " + (activeGrill ? "recent stored log; refresh log for the selected historical window or read live." : "select a grill.");
         if (activeGrill && activeGrill !== data.selected_grill_id) void safeRun(readHistory, "Reading selected grill log…");
     }
 
@@ -285,7 +323,9 @@ export const WIDGET_HTML = `<!doctype html>
     /** Read existing recorded telemetry only; safe for an open-view log refresh. */
     async function readHistory() {
         if (!activeGrill) return;
-        const data = await serverTool("get_cook_history", { grill_id:activeGrill, hours:12 });
+        const end=byId("history-end").value;
+        const hours=Number(byId("history-hours").value)||24;
+        const data = await serverTool("get_cook_history", { grill_id:activeGrill, hours, ...(end?{end_at:new Date(end).toISOString()}:{}) });
         drawHistory(data.samples ?? []);
         draw(latestSamples.at(-1), "Most recent recorded sample");
         byId("state").textContent = "Recorded history refreshed. This is not a new device sample.";
@@ -297,10 +337,11 @@ export const WIDGET_HTML = `<!doctype html>
         try {
             const data = await serverTool("get_live_snapshot", { grill_id:activeGrill });
             draw(data, "Newly received telemetry");
-            if (data.connected) drawHistory([...latestSamples,data].slice(-600));
+            if (data.connected && !byId("history-end").value) drawHistory([...latestSamples,data].slice(-600));
             byId("state").textContent = data.connected ? "Received and recorded a new WiFIRE sample." : "Grill reported disconnected; no sample recorded.";
         } catch (error) {
             byId("time").textContent = "Live read failed. Displayed readings, if any, are NOT current.";
+            mostRecentActive = false; drawAnalytics();
             throw error;
         }
     }
@@ -325,6 +366,10 @@ export const WIDGET_HTML = `<!doctype html>
     }
 
     // ------------------ USER INPUTS AND HOST LIFECYCLE ------------------
+    byId("cook-window").onchange=drawAnalytics;
+    byId("forecast-target").onchange=drawAnalytics;
+    byId("history-end").onchange=()=>safeRun(readHistory,"Reading historical cook window…");
+    byId("history-hours").onchange=()=>safeRun(readHistory,"Reading historical cook window…");
     byId("pin").onclick = () => display("pip");
     byId("inline").onclick = () => display("inline");
     byId("refresh").onclick = () => safeRun(readLive,"Waiting for fresh WiFIRE telemetry…");

@@ -6,6 +6,8 @@
  * from custom_components/traeger/traeger.py and sensor.py. No commands are exposed.
  */
 import { WIDGET_URI, WIDGET_META, WIDGET_HTML } from "./chat-widget.js";
+import { ANALYTICS_SCRIPT, cookWindows, forecastCook, summarizeCook } from "./cook-analytics.js";
+import { coarseLocation, weatherForSample } from "./weather.js";
 
 // ---------------------------------------------------------------------------
 // 1. SERVICE CONSTANTS, RESPONSE HELPERS AND SENSOR PRIMITIVES
@@ -722,12 +724,23 @@ async function capture(owner, env, grillId, fetcher = fetch) {
     if (!grill) throw safeError("Choose a grill ID from list_grills (or connect a grill first).");
     const s = normalizeState(await nextState(auth, grill.grill_id, fetcher), grill);
     // Log only connected observations; parameter-bind the owner and grill.
-    if (s.connected)
+    if (s.connected) {
+        // Optional coarse weather metadata is independent of grill readings.
+        // On provider or config failure, preserve the real telemetry anyway.
+        try {
+            const location = await env.DB.prepare(
+                "SELECT latitude,longitude FROM weather_config WHERE user_id=? AND grill_id=?",
+            ).bind(owner,grill.grill_id).first();
+            s.weather = await weatherForSample(location, s.received_at, fetcher);
+        } catch {
+            s.weather = null;
+        }
         await env.DB.prepare(
             "INSERT INTO samples(user_id,grill_id,observed_at,payload) VALUES(?,?,?,?)",
         )
             .bind(owner, grill.grill_id, s.received_at, JSON.stringify(s))
             .run();
+    }
     return s;
 }
 // ---------------------------------------------------------------------------
@@ -752,7 +765,7 @@ const dashboardOutputSchema = {
             },
         },
         selected_grill_id: { type: ["string", "null"] },
-        samples: { type: "array", maxItems: 20, items: { type: "object" } },
+        samples: { type: "array", maxItems: 120, items: { type: "object" } },
         note: { type: "string" },
         grill_control: { const: "disabled" },
     },
@@ -791,11 +804,41 @@ const tools = [
             properties: {
                 grill_id: { type: "string" },
                 hours: { type: "integer", minimum: 1, maximum: 168, default: 12 },
+                end_at: { type: "string", format: "date-time", description: "Optional historical window end (UTC ISO-8601); defaults to now." },
             },
             required: ["grill_id"],
             additionalProperties: false,
         },
         annotations: { readOnlyHint: true },
+    },
+    {
+        name: "get_cook_analysis",
+        description: "Analyze recorded cook windows and conditional temperature-difference based finish forecasts. Returns inferred windows and selected probe forecasts without collecting live data or changing settings.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                grill_id: {type:"string"},
+                hours: {type:"integer",minimum:1,maximum:168,default:24},
+                end_at: {type:"string",format:"date-time"},
+                cook_index: {type:"integer",minimum:0,description:"Chronological zero-based inferred window index; defaults to latest."},
+                target_f: {type:"number",minimum:32,maximum:300,description:"Optional display-only probe target in Fahrenheit."},
+            },
+            required:["grill_id"],additionalProperties:false,
+        },
+        annotations:{readOnlyHint:true},
+    },
+    {
+        name: "configure_weather_capture",
+        description: "Check, enable or disable optional owner-private coarse-location weather logging for a grill. Enable only on owner request; coordinates are rounded to 0.1 degrees and sent to Open-Meteo on future samples. No grill setting changes.",
+        inputSchema:{
+            type:"object", properties:{
+                grill_id:{type:"string"},
+                action:{type:"string",enum:["status","enable","disable"]},
+                latitude:{type:"number",minimum:-90,maximum:90},
+                longitude:{type:"number",minimum:-180,maximum:180},
+            },required:["grill_id","action"],additionalProperties:false,
+        },
+        annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true},
     },
     {
         name: "open_cook_dashboard",
@@ -873,7 +916,7 @@ async function executeTool(name, args, owner, env) {
             if (!selected) return { ...empty, grills };
             const history = await executeTool(
                 "get_cook_history",
-                { grill_id: selected.grill_id, hours: 12 },
+                { grill_id: selected.grill_id, hours: 24 },
                 owner,
                 env,
             );
@@ -881,7 +924,7 @@ async function executeTool(name, args, owner, env) {
                 ...empty,
                 grills,
                 selected_grill_id: selected.grill_id,
-                samples: history.samples.slice(-20),
+                samples: history.samples.slice(-120),
                 note: history.note,
             };
         }
@@ -889,6 +932,44 @@ async function executeTool(name, args, owner, env) {
             return { grills: await listGrills(await getAuth(owner, env)) };
         case "get_live_snapshot":
             return capture(owner, env, args.grill_id);
+        case "get_cook_analysis": {
+            if (args.target_f !== undefined && (typeof args.target_f !== "number" || !Number.isFinite(args.target_f) || args.target_f < 32 || args.target_f > 300))
+                throw safeError("Forecast target must be 32–300°F.");
+            const history=await executeTool("get_cook_history",{grill_id:args.grill_id,hours:args.hours??24,end_at:args.end_at},owner,env);
+            const groups=cookWindows(history.samples);
+            const index=args.cook_index??groups.length-1;
+            if(args.cook_index!==undefined&&(!Number.isInteger(index)||index<0||index>=groups.length))
+                throw safeError("Select an available inferred cook index.");
+            const activeWindow=args.end_at===undefined && index===groups.length-1 &&
+                ["Manual Cook","Custom Cook"].includes(history.samples.at(-1)?.mode);
+            return {windows:groups.map(summarizeCook),selected_index:groups.length?index:null,
+                forecasts:forecastCook(groups[index]??[],Date.now(),args.target_f,activeWindow),
+                note:history.note+" Inferred windows and conditional ETA; not safe doneness or continuous monitoring."};
+        }
+        case "configure_weather_capture": {
+            // Validate inventory, independent of client-supplied identity.
+            // Only owner/grill-scoped local preferences can be changed.
+            const {grills}=await executeTool("list_grills",{},owner,env);
+            if(!grills.some(g=>g.grill_id===args.grill_id))
+                throw safeError("Choose a grill from your account inventory.");
+            if(args.action==="status"){
+                const row=await env.DB.prepare("SELECT latitude,longitude FROM weather_config WHERE user_id=? AND grill_id=?")
+                    .bind(owner,args.grill_id).first();
+                return row?{enabled:true,latitude:row.latitude,longitude:row.longitude}:{enabled:false};
+            }
+            if(args.action==="enable"){
+                const location=coarseLocation(args.latitude,args.longitude);
+                if(!location)throw safeError("Valid approximate coordinates required.");
+                await env.DB.prepare("INSERT INTO weather_config(user_id,grill_id,latitude,longitude) VALUES(?,?,?,?) ON CONFLICT(user_id,grill_id) DO UPDATE SET latitude=excluded.latitude,longitude=excluded.longitude")
+                    .bind(owner,args.grill_id,location.latitude,location.longitude).run();
+                return {enabled:true,...location};
+            }
+            if(args.action==="disable"){
+                await env.DB.prepare("DELETE FROM weather_config WHERE user_id=? AND grill_id=?").bind(owner,args.grill_id).run();
+                return {enabled:false};
+            }
+            throw safeError("Unsupported weather preference.");
+        }
         case "get_cook_history": {
             if (typeof args.grill_id !== "string" || !args.grill_id)
                 throw safeError("Grill ID required.");
@@ -896,16 +977,22 @@ async function executeTool(name, args, owner, env) {
             const hours = Number.isInteger(args.hours)
                 ? Math.min(168, Math.max(1, args.hours))
                 : 12;
-            const after = new Date(Date.now() - hours * 3600000).toISOString();
+            // An optional end timestamp allows retrieving older cook windows without
+            // widening a single query. Never silently parse an invalid date.
+            const end = args.end_at === undefined ? Date.now() : typeof args.end_at === "string" ? Date.parse(args.end_at) : NaN;
+            if (!Number.isFinite(end) || end > Date.now() + 60000)
+                throw safeError("Provide a valid historical window end timestamp.");
+            const after = new Date(end - hours * 3600000).toISOString();
+            const before = new Date(end).toISOString();
             // Read at most the latest 600 owner/grill samples, then reverse into time order.
             const rows = await env.DB.prepare(
-                "SELECT payload FROM samples WHERE user_id=? AND grill_id=? AND observed_at>=? ORDER BY observed_at DESC LIMIT 600",
+                "SELECT payload FROM samples WHERE user_id=? AND grill_id=? AND observed_at>=? AND observed_at<=? ORDER BY observed_at DESC LIMIT 600",
             )
-                .bind(owner, args.grill_id, after)
+                .bind(owner, args.grill_id, after, before)
                 .all();
             return {
                 samples: rows.results.reverse().map((r) => JSON.parse(r.payload)),
-                note: "Sampled readings only; gaps and no data are not evidence of grill status.",
+                note: "Sampled readings only; gaps and no data are not evidence of grill status." + (rows.results.length === 600 ? " Limit 600 reached; narrow the window for earlier readings." : ""),
             };
         }
         default:
@@ -1165,8 +1252,30 @@ const page = `<!doctype html>
                 </div>
                 <h3>Probes</h3>
                 <div class="metrics" id="probe-cards" aria-live="polite"></div>
+                <h3>Temperature history &amp; finish forecast</h3>
+                <p class="muted">Select the window and an inferred cook. Blank end means now; earlier dates allow historical comparison.</p>
+                <label for="history-end">History ending at (local time)</label>
+                <input id="history-end" type="datetime-local" />
+                <label for="history-hours">Hours of history (1–168)</label>
+                <input id="history-hours" type="number" min="1" max="168" value="24" />
+                <label for="cook-window">Cook window (inferred from active readings)</label>
+                <select id="cook-window"></select>
+                <label for="forecast-target">Forecast target °F (optional override; does not set grill)</label>
+                <input id="forecast-target" type="number" min="32" max="300" placeholder="Use reported probe targets" />
+                <div id="cook-analytics"></div>
+                <details><summary>Compare recorded cook windows</summary><div id="cook-comparison" class="history"></div></details>
+                <details>
+                    <summary>Outside weather capture</summary>
+                    <p class="muted">Optional: enter your approximate grill location, rounded to 0.1° before storage and sent only to Open-Meteo for current outdoor temperature and humidity. Weather is modeled, not a sensor measurement. Existing records cannot be retroactively measured.</p>
+                    <label for="weather-lat">Latitude (decimal degrees)</label><input id="weather-lat" type="number" step="0.1" min="-90" max="90" />
+                    <label for="weather-lon">Longitude (decimal degrees)</label><input id="weather-lon" type="number" step="0.1" min="-180" max="180" />
+                    <button id="weather-save" class="secondary">Enable weather capture</button>
+                    <button id="weather-off" class="secondary">Disable weather capture</button>
+                    <button id="weather-check" class="secondary">Check weather configuration</button>
+                    <p id="weather-status" class="muted" role="status">Weather is optional.</p>
+                </details>
                 <h3>Recent recorded samples</h3>
-                <p class="muted">Newest first · local display time · last 20 of up to 600 samples from the preceding 12 hours.</p>
+                <p class="muted">Newest first · local display time · last 20 of up to 600 samples from the selected time window.</p>
                 <div class="history-wrap">
                     <table>
                         <thead><tr><th>Receipt time</th><th>Grill</th><th>Setpoint</th><th>Probes</th><th>Pellets</th></tr></thead>
@@ -1191,6 +1300,38 @@ const page = `<!doctype html>
             const out = byId("out"), form = byId("connect"), setup = byId("setup"),
                 dashboard = byId("dashboard"), select = byId("grill-select");
             let busy = false;
+            let cookGroups = [], mostRecentActive = false;
+            // Shared analytics implementation, bundled into both private views.
+            ${ANALYTICS_SCRIPT}
+
+            /** Re-render the selected cook and optional display-only target. */
+            function drawAnalytics() {
+                const i = Number(byId("cook-window").value);
+                const raw = byId("forecast-target").value;
+                const n = raw === "" ? null : Number(raw);
+                renderCookAnalytics(byId("cook-analytics"), cookGroups[i] ?? [],
+                    Number.isFinite(n) && n >= 32 && n <= 300 ? n : null,
+                    !byId("history-end").value && i===cookGroups.length-1 && mostRecentActive);
+            }
+
+            /** Rebuild selectable inferred cook windows. Keep the current
+             *  selection when refreshing the same group; reset on new grill. */
+            function updateAnalytics(samples) {
+                const old = cookGroups[Number(byId("cook-window").value)]?.[0]?.received_at;
+                cookGroups = cookWindows(samples);
+                mostRecentActive = ["Manual Cook","Custom Cook"].includes(samples.at(-1)?.mode);
+                renderCookComparison(byId("cook-comparison"),cookGroups);
+                const picker = byId("cook-window");
+                picker.replaceChildren();
+                for (let i=0; i<cookGroups.length; i++) {
+                    const group=cookGroups[i];
+                    const option=element("option",formattedTime(group[0].received_at)+" – "+formattedTime(group.at(-1).received_at));
+                    option.value=String(i); picker.append(option);
+                }
+                const prior=cookGroups.findIndex(g=>g[0]?.received_at===old);
+                picker.value=String(prior>=0?prior:Math.max(0,cookGroups.length-1));
+                drawAnalytics();
+            }
 
             /**
              * Call only same-origin private routes. Inputs: route and JSON arguments.
@@ -1221,14 +1362,14 @@ const page = `<!doctype html>
                 if (busy) return;
                 busy = true;
                 out.textContent = message;
-                for (const control of [select, byId("refresh"), byId("reload-history"), byId("reconnect"), byId("disconnect"), byId("status")]) control.disabled = true;
+                for (const control of [select, byId("refresh"), byId("reload-history"), byId("reconnect"), byId("disconnect"), byId("status"), byId("weather-save"), byId("weather-off"), byId("weather-check"), byId("history-end"), byId("history-hours")]) control.disabled = true;
                 try {
                     await action();
                 } catch (error) {
                     out.textContent = error.message || "Connection request failed.";
                 } finally {
                     busy = false;
-                    for (const control of [select, byId("refresh"), byId("reload-history"), byId("reconnect"), byId("disconnect"), byId("status")]) control.disabled = false;
+                    for (const control of [select, byId("refresh"), byId("reload-history"), byId("reconnect"), byId("disconnect"), byId("status"), byId("weather-save"), byId("weather-off"), byId("weather-check"), byId("history-end"), byId("history-hours")]) control.disabled = false;
                 }
             }
 
@@ -1267,6 +1408,7 @@ const page = `<!doctype html>
 
             /** Render newest 20 stored observations without interpolation or fake data. */
             function renderHistory(samples) {
+                updateAnalytics(samples);
                 const rows = byId("history-rows");
                 rows.replaceChildren();
                 for (const sample of samples.slice(-20).reverse()) {
@@ -1291,9 +1433,12 @@ const page = `<!doctype html>
                     renderSnapshot(null, "");
                     return;
                 }
-                const result = await api("/history", { grill_id: select.value, hours: 12 });
+                const hours = Number(byId("history-hours").value) || 24;
+                const end = byId("history-end").value;
+                const result = await api("/history", { grill_id: select.value, hours, ...(end ? {end_at:new Date(end).toISOString()} : {}) });
                 const samples = result.samples ?? [];
                 renderHistory(samples);
+                if (result.note && samples.length === 600) byId("history-label").textContent += " " + result.note;
                 if (showLatest) renderSnapshot(samples.at(-1) ?? null, "Most recent stored sample");
             }
 
@@ -1308,6 +1453,7 @@ const page = `<!doctype html>
                     sample = await api("/snapshot", { grill_id: select.value });
                 } catch (error) {
                     byId("sample-label").textContent = "Live read failed. Any displayed temperatures are from an earlier sample, not current.";
+                    mostRecentActive = false; drawAnalytics();
                     throw error;
                 }
                 renderSnapshot(sample, "Newly received telemetry");
@@ -1378,10 +1524,34 @@ const page = `<!doctype html>
                     body.password = "";
                 }
             });
+            // Weather preferences are stored only after owner action; reading
+            // status does not call a weather provider or send precise GPS.
+            async function weatherPreference(action) {
+                if (!select.value) throw new Error("Choose a grill first.");
+                const body={grill_id:select.value,action};
+                if(action==="enable"){
+                    const a=byId("weather-lat").value,b=byId("weather-lon").value;
+                    if(a===""||b==="")throw new Error("Enter both approximate coordinates.");
+                    body.latitude=Number(a);body.longitude=Number(b);
+                }
+                const result=await api("/weather-config",body);
+                byId("weather-status").textContent=result.enabled?"Weather capture enabled for future samples.":"Weather capture disabled.";
+                if(result.enabled){
+                    byId("weather-lat").value=String(result.latitude);
+                    byId("weather-lon").value=String(result.longitude);
+                }
+            }
+            byId("weather-save").onclick=()=>run(()=>weatherPreference("enable"),"Saving coarse weather location…");
+            byId("weather-check").onclick=()=>run(()=>weatherPreference("status"),"Checking weather preference…");
+            byId("weather-off").onclick=()=>run(()=>weatherPreference("disable"),"Disabling weather capture…");
+            byId("cook-window").onchange=drawAnalytics;
+            byId("forecast-target").onchange=drawAnalytics;
+            byId("history-end").onchange=()=>run(loadHistory,"Reading historical cook window…");
+            byId("history-hours").onchange=()=>run(loadHistory,"Reading historical cook window…");
             byId("status").onclick = restore;
             byId("refresh").onclick = () => run(refreshLive, "Waiting for a fresh WiFIRE message…");
             byId("reload-history").onclick = () => run(async () => { await loadHistory(); out.textContent = "Cook log refreshed."; }, "Reading stored observations…");
-            select.onchange = () => run(async () => { await loadHistory(); out.textContent = "Showing selected grill's recorded history."; }, "Reading selected grill history…");
+            select.onchange = () => run(async () => { cookGroups = []; byId("forecast-target").value = ""; byId("weather-lat").value = ""; byId("weather-lon").value = ""; byId("weather-status").textContent = "Check this grill’s weather preference."; await loadHistory(); out.textContent = "Showing selected grill's recorded history."; }, "Reading selected grill history…");
             byId("reconnect").onclick = () => {
                 setup.hidden = false;
                 out.textContent = "Reconnecting replaces the saved local encrypted token only after successful sign-in.";
@@ -1420,7 +1590,7 @@ async function browserAction(request, env, path) {
         if (path === "/grills") return json(await executeTool("list_grills", {}, owner, env));
         // Dashboard browser endpoints use exactly the existing owner-scoped MCP tool methods.
         // Inputs are constrained; they cannot pass a command name, owner ID or token.
-        if (path === "/snapshot" || path === "/history") {
+        if (path === "/snapshot" || path === "/history" || path === "/weather-config") {
             const body = await request.json();
             if (
                 !body ||
@@ -1428,6 +1598,11 @@ async function browserAction(request, env, path) {
                 !/^[\w.-]{1,128}$/.test(body.grill_id)
             )
                 return json({ error: "Choose a valid grill ID from your inventory." }, 400);
+            if (path === "/weather-config") {
+                return json(await executeTool("configure_weather_capture",{
+                    grill_id:body.grill_id,action:body.action,latitude:body.latitude,longitude:body.longitude,
+                },owner,env));
+            }
             if (path === "/snapshot") {
                 return json(
                     await executeTool("get_live_snapshot", { grill_id: body.grill_id }, owner, env),
@@ -1436,7 +1611,7 @@ async function browserAction(request, env, path) {
             return json(
                 await executeTool(
                     "get_cook_history",
-                    { grill_id: body.grill_id, hours: body.hours },
+                    { grill_id: body.grill_id, hours: body.hours, end_at: body.end_at },
                     owner,
                     env,
                 ),
@@ -1515,7 +1690,7 @@ export default {
                 },
             });
         if (
-            ["/connect", "/disconnect", "/status", "/grills", "/snapshot", "/history"].includes(
+            ["/connect", "/disconnect", "/status", "/grills", "/snapshot", "/history", "/weather-config"].includes(
                 pathname,
             ) &&
             request.method === "POST"

@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { ESLint } from "eslint";
 import { load } from "js-yaml";
+import worker from "../worker/index.js";
+import { WIDGET_HTML } from "../worker/chat-widget.js";
 
 // Validate the configuration files without treating YAML's 'on' as a YAML 1.1 boolean.
 for (const path of ["package.json", "package-lock.json", ".openai/hosting.json"]) {
@@ -24,8 +26,7 @@ assert.ok(workflow.jobs.checks.steps.length > 0);
 // Both the private webpage and the MCP App resource include a script literal.
 // Lint each actual embedded script with the browser/Worker ESLint globals.
 const eslint = new ESLint();
-for (const path of ["worker/index.js", "worker/chat-widget.js"]) {
-    const source = await readFile(path, "utf8");
+for (const [path,source] of [["worker/index.js",await (await worker.fetch(new Request("https://example.invalid/"),{})).text()],["worker/chat-widget.js",WIDGET_HTML]]) {
     const match = source.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(match, "Expected embedded browser script in " + path);
     const results = await eslint.lintText(match[1], { filePath: "worker/inline-ui.js" });

@@ -36,7 +36,7 @@ test("Every dashboard action requires authenticated same-origin identity before 
             throw Error("Unauthorized browser must not access database");
         },
     };
-    for (const path of ["/grills", "/snapshot", "/history"]) {
+    for (const path of ["/grills", "/snapshot", "/history", "/weather-config"]) {
         assert.equal((await worker.fetch(request(path, {}, {}), env)).status, 401);
         assert.equal(
             (
@@ -112,6 +112,8 @@ async function browserFixture({
     class Element {
         constructor() {
             this.childNodes = [];
+        this.style = {};
+        this.attributes = {};
             this.textContent = "";
             this.value = "";
             this.hidden = false;
@@ -119,7 +121,8 @@ async function browserFixture({
             this.handlers = {};
             this.password = { value: "" };
         }
-        append(...children) {
+        setAttribute(key, value) { this.attributes[key] = value; }
+    append(...children) {
             this.childNodes.push(...children);
         }
         replaceChildren(...children) {
@@ -136,6 +139,9 @@ async function browserFixture({
         },
         createElement() {
             return new Element();
+        },
+        createElementNS(namespace, tag) {
+            const e = new Element(); e.tagName = tag; return e;
         },
     };
     const html = await (await worker.fetch(new Request("https://example.test/"), {})).text();
@@ -196,6 +202,7 @@ test("Saved connection opens dashboard with historical sample and no automatic l
     assert.equal(el("setup").hidden, true);
     assert.equal(el("dashboard").hidden, false);
     assert.equal(el("grill-temp").textContent, "225°F");
+    assert.equal(el("cook-analytics").childNodes[0].tagName, "svg");
     assert.match(el("sample-label").textContent, /Most recent stored sample/);
     assert.deepEqual(
         calls.map((call) => call.path),

@@ -74,3 +74,12 @@ deploys or auto-merges. The original Home Assistant project is a different repo;
 do not submit upstream until the owner requests it after successful validation.
 Preserve upstream MIT attribution and clearly distinguish the adapted Worker
 from the original Home Assistant runtime.
+
+## Cook analytics update
+
+Apply ordered migration `0001_weather_config.sql` along with previous migrations;
+do not modify existing migration or samples. Confirm existing encrypted
+connection, history and live telemetry still work after deployment. Verify
+optional weather capture with owner-approved coarse coordinates; weather provider
+failure must not interrupt the grill log. Test one recent and one historical
+window in the chart and confirm ETA is shown only for eligible active probes.

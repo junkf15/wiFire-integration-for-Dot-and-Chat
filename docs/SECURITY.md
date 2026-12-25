@@ -96,3 +96,14 @@ widget or its persistent selection state. Optional view-only log refresh stops
 on hidden view or teardown and does not trigger device reads. User-requested
 manual live refresh records only an observation. Host display-mode support
 is separate from authorization or device safety.
+
+## Optional outdoor weather privacy
+
+Weather capture is disabled until an account owner enables it for an owned grill.
+The preference endpoint uses gateway identity, same-origin POST for browser calls,
+and server-side inventory validation. Store only rounded 0.1-degree coordinates
+in the owner/grill configuration; transmit only the rounded coordinates and fixed
+weather fields to a fixed HTTPS endpoint (no redirects, 3.5-second timeout).
+Disabling removes that preference; historical samples retain only modeled
+weather values and timestamps, not coordinates. No grill commands, tokens or
+account metadata are sent to the weather service. Forecast output is advisory.

@@ -289,7 +289,7 @@ observation. The UI never exposes or sends device setting changes.
 Invoke **open_cook_dashboard** in whichever authorized private ChatGPT or
 compatible MCP Apps conversation should contain the view. Arguments:
 `{}` or optionally `{"grill_id":"example-grill"}` with a valid account-owned grill ID.
-It checks the saved connection, owner inventory and latest 20 stored samples (12-hour
+It checks the saved connection, owner inventory and latest 120 stored samples (24-hour
 lookback) for the selected grill; it does not take a new device reading by itself.
 Return data comes in both a structuredContent object (render tool) and standard
 JSON text result. The static resource `ui://wifire/cook-dashboard-v1.html` is
@@ -318,3 +318,39 @@ New reported settings are observations only: `reported_settings.super_smoke`,
 are upstream source-informed mappings, not yet live-compared on every model.
 Historical snapshots before this change may omit the additional settings object.
 Nothing added to the in-chat widget enables physical grill changes.
+
+## 9. Cook analytics and outdoor metadata
+
+`get_cook_history` accepts optional `end_at` (historical UTC ISO timestamp;
+omitted means current time). Its `hours` remains clamped to 1–168; both
+date boundaries are bound along with the authenticated owner and grill.
+The latest 600 results are ordered by receipt time. A capped response
+notes the limit; narrow the time window for earlier observations.
+
+`get_cook_analysis` reads the same history without collecting new telemetry.
+Required: `grill_id`. Optional: `hours` (default 24), `end_at`,
+`cook_index` (chronological zero-based inferred cook window; default latest),
+and `target_f` (32–300°F display-only override). Response: `windows`
+(summarized observed interval, sample count, weather sample count/means),
+`selected_index` (null if no matching windows), `forecasts` (one per last
+sample probe, containing status, measured/target/as-of and optional conditional
+eta/earliest/latest in UTC milliseconds, effective k, assumed chamber and
+projection path), and `note`. Only a fresh, latest, active window with a
+sufficient positive, stable-setpoint trend receives an ETA. The sensitivity
+range is not a confidence interval, and a target reading is not food safety.
+
+`configure_weather_capture` is a local metadata preference only. Required:
+`grill_id`, `action` ("status", "enable", "disable"). Enable also needs
+approximate numeric `latitude` and `longitude`. It verifies account
+inventory and rounds coordinates server-side to 0.1° before storing. Enable
+only following the owner's request; never infer a private GPS point.
+Returns `enabled` and rounded coordinates when enabled. Disable stops
+future enrichment without deleting historical sample payloads. Neither
+operation changes the grill. The optional `weather` object in subsequent
+snapshots records model source, valid UTC time, outdoor °F and RH%; missing
+or null means not captured or unavailable. Only coarse coordinates and fixed
+weather query fields are sent to Open-Meteo, never credentials or telemetry.
+
+Full assumptions, formulas, uncertainty and comparison semantics:
+[Cook analytics](docs/COOK_ANALYTICS.md). Use `get_live_snapshot` separately
+for fresh actual readings; analysis alone is not live monitoring.

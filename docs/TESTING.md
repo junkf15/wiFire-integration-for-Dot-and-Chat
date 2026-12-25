@@ -103,3 +103,14 @@ current iOS ChatGPT, Dot or Codex host will render/floating-pin the widget.
 After owner-approved deployment, invoke in a private chat, verify rendered
 temperature and server history, try Keep visible, then invoke in a second
 authorized private chat and verify the same recent sample without fresh login.
+
+## Cook analytics tests
+
+`tests/cook-analytics.test.mjs` verifies exact exponential model recovery and
+slowing trajectory, sensitivity range, target overrides, historical and stale
+windows, discontinuity, reset and stall suppression, inferred cook boundaries,
+weather metadata coverage and mean, strict source/time/unit checks, mocked
+weather failures, owner-scoped weather preferences and historical query dates.
+Existing browser and chat widget fixtures assert actual SVG creation; host
+rendering and weather capture require post-approval live acceptance.
+The additive migration runs in the SQLite schema test alongside existing tables.

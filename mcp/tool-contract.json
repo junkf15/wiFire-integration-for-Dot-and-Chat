@@ -11,7 +11,8 @@
     "notes": [
         "Illustrative examples use synthetic IDs and temperatures, not actual observations.",
         "Output schemas document decoded success payloads; the dashboard render tool also advertises its output schema. Legacy data tools return JSON text.",
-        "Actual tools/list is authoritative if contract and deployment disagree. Older stored samples can omit reported_settings."
+        "Actual tools/list is authoritative if contract and deployment disagree. Older stored samples can omit reported_settings.",
+        "Older samples omit weather; null weather means not configured or unavailable. No precise coordinates or owner identity in sample payloads."
     ],
     "transport": {
         "endpointPath": "/mcp",
@@ -30,7 +31,11 @@
             "uri": "ui://wifire/cook-dashboard-v1.html",
             "mimeType": "text/html;profile=mcp-app",
             "preferredDisplayMode": "pip",
-            "availableDisplayModes": ["inline", "pip", "fullscreen"],
+            "availableDisplayModes": [
+                "inline",
+                "pip",
+                "fullscreen"
+            ],
             "note": "Host decides actual presentation. Persistent log is server-side, not global floating window across chats."
         }
     },
@@ -66,12 +71,17 @@
                                     "type": "string"
                                 }
                             },
-                            "required": ["grill_id", "name"],
+                            "required": [
+                                "grill_id",
+                                "name"
+                            ],
                             "additionalProperties": false
                         }
                     }
                 },
-                "required": ["grills"],
+                "required": [
+                    "grills"
+                ],
                 "additionalProperties": false
             },
             "upstreamActivity": "Refresh Cognito auth when needed; read owner account inventory.",
@@ -111,7 +121,7 @@
                 "$ref": "#/$defs/snapshot"
             },
             "upstreamActivity": "Re-read account inventory; get signed MQTT connection; passive subscribe to exact telemetry topic; wait for non-retained state.",
-            "sideEffects": "Records a connected owner/grill snapshot in D1. May refresh encrypted token. Never changes grill settings.",
+            "sideEffects": "Records a connected owner/grill snapshot in D1. May refresh encrypted token. Never changes grill settings. Optional coarse Open-Meteo current conditions recorded if enabled (null on failure).",
             "exampleArguments": {
                 "grill_id": "example-grill"
             },
@@ -160,9 +170,16 @@
                         "minimum": 1,
                         "maximum": 168,
                         "default": 12
+                    },
+                    "end_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Optional historical window end (UTC ISO-8601); defaults to now."
                     }
                 },
-                "required": ["grill_id"],
+                "required": [
+                    "grill_id"
+                ],
                 "additionalProperties": false
             },
             "annotations": {
@@ -182,7 +199,10 @@
                         "type": "string"
                     }
                 },
-                "required": ["samples", "note"],
+                "required": [
+                    "samples",
+                    "note"
+                ],
                 "additionalProperties": false
             },
             "upstreamActivity": "None; local owner/grill history query.",
@@ -216,10 +236,289 @@
                 "note": "Sampled readings only; gaps and no data are not evidence of grill status."
             },
             "caveats": [
-                "Integer lookback clamped to 1–168 hours; default 12. Follow discovery input schema.",
-                "Latest 600 samples within lookback, returned in ascending receipt time.",
+                "Integer lookback clamped to 1–168 hours; optional end_at selects a historical interval.",
+                "Latest 600 owner/grill samples within window, ascending receipt time. Narrow window if limit is reached.",
                 "Not Traeger cloud history, continuous monitoring or past-data reconstruction."
             ]
+        },
+        {
+            "outputSchema": {
+                "type": "object",
+                "required": [
+                    "windows",
+                    "selected_index",
+                    "forecasts",
+                    "note"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                    "windows": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "start_at",
+                                "end_at",
+                                "samples",
+                                "observed_minutes",
+                                "weather_samples",
+                                "mean_outside_f",
+                                "mean_humidity_pct"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                                "start_at": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "end_at": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "samples": {
+                                    "type": "integer"
+                                },
+                                "observed_minutes": {
+                                    "type": "integer"
+                                },
+                                "weather_samples": {
+                                    "type": "integer"
+                                },
+                                "mean_outside_f": {
+                                    "type": [
+                                        "number",
+                                        "null"
+                                    ]
+                                },
+                                "mean_humidity_pct": {
+                                    "type": [
+                                        "number",
+                                        "null"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "selected_index": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "note": {
+                        "type": "string"
+                    },
+                    "forecasts": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "channel",
+                                "measured_f",
+                                "target_f",
+                                "as_of",
+                                "status",
+                                "path"
+                            ],
+                            "properties": {
+                                "channel": {
+                                    "type": "string"
+                                },
+                                "measured_f": {
+                                    "type": [
+                                        "number",
+                                        "null"
+                                    ]
+                                },
+                                "target_f": {
+                                    "type": [
+                                        "number",
+                                        "null"
+                                    ]
+                                },
+                                "as_of": {
+                                    "type": "number"
+                                },
+                                "status": {
+                                    "type": "string"
+                                },
+                                "path": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "t": {
+                                                "type": "number"
+                                            },
+                                            "value": {
+                                                "type": "number"
+                                            }
+                                        }
+                                    }
+                                },
+                                "eta": {
+                                    "type": "number"
+                                },
+                                "earliest": {
+                                    "type": "number"
+                                },
+                                "latest": {
+                                    "type": "number"
+                                },
+                                "k_per_hour": {
+                                    "type": "number"
+                                },
+                                "assumed_chamber_f": {
+                                    "type": "number"
+                                },
+                                "samples": {
+                                    "type": "integer"
+                                }
+                            },
+                            "additionalProperties": false
+                        }
+                    }
+                }
+            },
+            "upstreamActivity": "None; queries recorded local history only.",
+            "sideEffects": "None.",
+            "exampleArguments": {
+                "grill_id": "example-grill",
+                "hours": 24,
+                "target_f": 145
+            },
+            "exampleDecodedResult": {
+                "windows": [],
+                "selected_index": null,
+                "forecasts": [],
+                "note": "No recorded cook samples; no forecast."
+            },
+            "caveats": [
+                "Inferred cook windows split at non-cooking states or >90 minute sample gaps.",
+                "Only fresh latest active cook projected; conditional target-time range is a sensitivity envelope, not a confidence interval.",
+                "Not a safe temperature or doneness determination."
+            ],
+            "name": "get_cook_analysis",
+            "description": "Analyze recorded cook windows and conditional temperature-difference based finish forecasts. Returns inferred windows and selected probe forecasts without collecting live data or changing settings.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "grill_id": {
+                        "type": "string"
+                    },
+                    "hours": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 168,
+                        "default": 24
+                    },
+                    "end_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "cook_index": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Chronological zero-based inferred window index; defaults to latest."
+                    },
+                    "target_f": {
+                        "type": "number",
+                        "minimum": 32,
+                        "maximum": 300,
+                        "description": "Optional display-only probe target in Fahrenheit."
+                    }
+                },
+                "required": [
+                    "grill_id"
+                ],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true
+            }
+        },
+        {
+            "outputSchema": {
+                "type": "object",
+                "required": [
+                    "enabled"
+                ],
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "latitude": {
+                        "type": "number",
+                        "minimum": -90,
+                        "maximum": 90
+                    },
+                    "longitude": {
+                        "type": "number",
+                        "minimum": -180,
+                        "maximum": 180
+                    }
+                },
+                "additionalProperties": false
+            },
+            "upstreamActivity": "Verifies account inventory; does not contact weather provider until a later live capture.",
+            "sideEffects": "Status reads local configuration; enable upserts rounded owner/grill coordinates; disable removes preference, not recorded data. No device write.",
+            "exampleArguments": {
+                "grill_id": "example-grill",
+                "action": "enable",
+                "latitude": 40,
+                "longitude": -100
+            },
+            "exampleDecodedResult": {
+                "enabled": true,
+                "latitude": 40,
+                "longitude": -100
+            },
+            "caveats": [
+                "Only configure with owner request. Round coordinates before storage and transmission.",
+                "Current conditions from Open-Meteo are modeled, not an on-grill sensor. Old samples are not backfilled."
+            ],
+            "name": "configure_weather_capture",
+            "description": "Check, enable or disable optional owner-private coarse-location weather logging for a grill. Enable only on owner request; coordinates are rounded to 0.1 degrees and sent to Open-Meteo on future samples. No grill setting changes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "grill_id": {
+                        "type": "string"
+                    },
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "status",
+                            "enable",
+                            "disable"
+                        ]
+                    },
+                    "latitude": {
+                        "type": "number",
+                        "minimum": -90,
+                        "maximum": 90
+                    },
+                    "longitude": {
+                        "type": "number",
+                        "minimum": -180,
+                        "maximum": 180
+                    }
+                },
+                "required": [
+                    "grill_id",
+                    "action"
+                ],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": true
+            }
         },
         {
             "name": "open_cook_dashboard",
@@ -253,16 +552,22 @@
                                     "type": "string"
                                 }
                             },
-                            "required": ["grill_id", "name"],
+                            "required": [
+                                "grill_id",
+                                "name"
+                            ],
                             "additionalProperties": false
                         }
                     },
                     "selected_grill_id": {
-                        "type": ["string", "null"]
+                        "type": [
+                            "string",
+                            "null"
+                        ]
                     },
                     "samples": {
                         "type": "array",
-                        "maxItems": 20,
+                        "maxItems": 120,
                         "items": {
                             "type": "object"
                         }
@@ -366,7 +671,11 @@
                         "const": false
                     }
                 },
-                "required": ["configured", "grill_control", "live_verified"],
+                "required": [
+                    "configured",
+                    "grill_control",
+                    "live_verified"
+                ],
                 "additionalProperties": false
             },
             "upstreamActivity": "None; owner-scoped local connection row lookup.",
@@ -429,13 +738,24 @@
                     "type": "boolean"
                 },
                 "temperature_f": {
-                    "type": ["number", "null"]
+                    "type": [
+                        "number",
+                        "null"
+                    ]
                 },
                 "target_f": {
-                    "type": ["number", "null"]
+                    "type": [
+                        "number",
+                        "null"
+                    ]
                 }
             },
-            "required": ["channel", "connected", "temperature_f", "target_f"],
+            "required": [
+                "channel",
+                "connected",
+                "temperature_f",
+                "target_f"
+            ],
             "additionalProperties": false
         },
         "snapshot": {
@@ -470,16 +790,29 @@
                     ]
                 },
                 "reported_units": {
-                    "enum": ["F", "C", null]
+                    "enum": [
+                        "F",
+                        "C",
+                        null
+                    ]
                 },
                 "grill_f": {
-                    "type": ["number", "null"]
+                    "type": [
+                        "number",
+                        "null"
+                    ]
                 },
                 "setpoint_f": {
-                    "type": ["number", "null"]
+                    "type": [
+                        "number",
+                        "null"
+                    ]
                 },
                 "pellets_pct": {
-                    "type": ["number", "null"],
+                    "type": [
+                        "number",
+                        "null"
+                    ],
                     "minimum": 0,
                     "maximum": 100
                 },
@@ -493,18 +826,61 @@
                     "type": "object",
                     "properties": {
                         "super_smoke": {
-                            "type": ["boolean", "null"]
+                            "type": [
+                                "boolean",
+                                "null"
+                            ]
                         },
                         "keep_warm": {
-                            "type": ["boolean", "null"]
+                            "type": [
+                                "boolean",
+                                "null"
+                            ]
                         },
                         "timer_seconds_remaining": {
-                            "type": ["number", "null"],
+                            "type": [
+                                "number",
+                                "null"
+                            ],
                             "minimum": 0,
                             "maximum": 86400
                         }
                     },
-                    "required": ["super_smoke", "keep_warm", "timer_seconds_remaining"],
+                    "required": [
+                        "super_smoke",
+                        "keep_warm",
+                        "timer_seconds_remaining"
+                    ],
+                    "additionalProperties": false
+                },
+                "weather": {
+                    "type": [
+                        "object",
+                        "null"
+                    ],
+                    "properties": {
+                        "source": {
+                            "type": "string"
+                        },
+                        "valid_at": {
+                            "type": "string",
+                            "format": "date-time"
+                        },
+                        "temperature_f": {
+                            "type": "number"
+                        },
+                        "relative_humidity_pct": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 100
+                        }
+                    },
+                    "required": [
+                        "source",
+                        "valid_at",
+                        "temperature_f",
+                        "relative_humidity_pct"
+                    ],
                     "additionalProperties": false
                 }
             },
