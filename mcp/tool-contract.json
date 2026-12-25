@@ -1,0 +1,375 @@
+{
+    "schemaVersion": "1.0.0",
+    "title": "WiFIRE Cook Monitor agent contract",
+    "implementationVersion": "0.1.0",
+    "status": "Experimental device-read-only adapter; real hardware verification pending.",
+    "provenance": {
+        "upstream": "https://github.com/johnvoipguy/Traeger-WiFire",
+        "upstreamCommit": "8971c5b21864b4aca9b27d2f1c50c8fc01a161c4",
+        "license": "MIT"
+    },
+    "notes": [
+        "Illustrative examples use synthetic IDs and temperatures, not actual observations.",
+        "outputSchema documents decoded success payloads; the current server advertises input schemas and annotations, not these output schemas.",
+        "Actual tools/list is authoritative if contract and deployment disagree."
+    ],
+    "transport": {
+        "endpointPath": "/mcp",
+        "method": "POST",
+        "protocol": "JSON-RPC 2.0",
+        "advertisedVersion": "2026-07-28",
+        "identity": "Verified owner-private Sites gateway. No owner or credential in tool arguments.",
+        "successEnvelope": "result.content[0].text contains serialized JSON; isError=false",
+        "failureEnvelope": "result.content[0].text contains sanitized human-readable error; isError=true",
+        "protocolErrors": {
+            "-32700": "Parse error",
+            "-32600": "Invalid request",
+            "-32601": "Method not found"
+        }
+    },
+    "prerequisites": [
+        "Owner securely connects Traeger account using private setup UI.",
+        "connection_status confirms a saved local row; then list_grills and compare first fresh reading with native Traeger app.",
+        "No physical control, continuous background operation or safety guarantee."
+    ],
+    "tools": [
+        {
+            "name": "list_grills",
+            "description": "List the authenticated owner's Traeger grills. No control commands.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "grills": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "grill_id": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                }
+                            },
+                            "required": ["grill_id", "name"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["grills"],
+                "additionalProperties": false
+            },
+            "upstreamActivity": "Refresh Cognito auth when needed; read owner account inventory.",
+            "sideEffects": "May refresh the encrypted local owner token bundle. No physical commands.",
+            "exampleArguments": {},
+            "exampleDecodedResult": {
+                "grills": [
+                    {
+                        "grill_id": "example-grill",
+                        "name": "Example grill"
+                    }
+                ]
+            },
+            "caveats": [
+                "Use exactly a listed ID. If multiple grills are returned, ask the owner to select.",
+                "No raw account fields are returned."
+            ]
+        },
+        {
+            "name": "get_live_snapshot",
+            "description": "Attempt fresh live WiFIRE telemetry via passive MQTT; record a successful sample in the cook log. Never changes grill settings. Timeout means no confirmed live reading.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "grill_id": {
+                        "type": "string",
+                        "description": "ID from list_grills; omit when only one grill"
+                    }
+                },
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false
+            },
+            "outputSchema": {
+                "$ref": "#/$defs/snapshot"
+            },
+            "upstreamActivity": "Re-read account inventory; get signed MQTT connection; passive subscribe to exact telemetry topic; wait for non-retained state.",
+            "sideEffects": "Records a connected owner/grill snapshot in D1. May refresh encrypted token. Never changes grill settings.",
+            "exampleArguments": {
+                "grill_id": "example-grill"
+            },
+            "exampleDecodedResult": {
+                "grill_id": "example-grill",
+                "name": "Example grill",
+                "received_at": "2026-01-01T18:30:00.000Z",
+                "connected": true,
+                "mode": "Manual Cook",
+                "reported_units": "F",
+                "grill_f": 227,
+                "setpoint_f": 225,
+                "pellets_pct": 45,
+                "probes": [
+                    {
+                        "channel": "W1",
+                        "connected": true,
+                        "temperature_f": 100,
+                        "target_f": 145
+                    }
+                ]
+            },
+            "caveats": [
+                "Worker receipt time is not a device measurement timestamp.",
+                "Non-retained receipt alone does not establish device measurement age.",
+                "Unknown/invalid/disconnected readings are null; never inferred.",
+                "No fresh state is returned on timeout; a reported disconnected state is not stored."
+            ]
+        },
+        {
+            "name": "get_cook_history",
+            "description": "Retrieve recorded telemetry for a grill within the given lookback window. Only sampled readings, not continuous monitoring.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "grill_id": {
+                        "type": "string"
+                    },
+                    "hours": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 168,
+                        "default": 12
+                    }
+                },
+                "required": ["grill_id"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "samples": {
+                        "type": "array",
+                        "maxItems": 600,
+                        "items": {
+                            "$ref": "#/$defs/snapshot"
+                        }
+                    },
+                    "note": {
+                        "type": "string"
+                    }
+                },
+                "required": ["samples", "note"],
+                "additionalProperties": false
+            },
+            "upstreamActivity": "None; local owner/grill history query.",
+            "sideEffects": "None.",
+            "exampleArguments": {
+                "grill_id": "example-grill",
+                "hours": 6
+            },
+            "exampleDecodedResult": {
+                "samples": [
+                    {
+                        "grill_id": "example-grill",
+                        "name": "Example grill",
+                        "received_at": "2026-01-01T18:30:00.000Z",
+                        "connected": true,
+                        "mode": "Manual Cook",
+                        "reported_units": "F",
+                        "grill_f": 227,
+                        "setpoint_f": 225,
+                        "pellets_pct": 45,
+                        "probes": [
+                            {
+                                "channel": "W1",
+                                "connected": true,
+                                "temperature_f": 100,
+                                "target_f": 145
+                            }
+                        ]
+                    }
+                ],
+                "note": "Sampled readings only; gaps and no data are not evidence of grill status."
+            },
+            "caveats": [
+                "Integer lookback clamped to 1–168 hours; default 12. Follow discovery input schema.",
+                "Latest 600 samples within lookback, returned in ascending receipt time.",
+                "Not Traeger cloud history, continuous monitoring or past-data reconstruction."
+            ]
+        },
+        {
+            "name": "connection_status",
+            "description": "Check whether private encrypted Traeger sign-in has been configured, without returning credentials.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "configured": {
+                        "type": "boolean"
+                    },
+                    "grill_control": {
+                        "const": "disabled"
+                    },
+                    "live_verified": {
+                        "const": false
+                    }
+                },
+                "required": ["configured", "grill_control", "live_verified"],
+                "additionalProperties": false
+            },
+            "upstreamActivity": "None; owner-scoped local connection row lookup.",
+            "sideEffects": "None.",
+            "exampleArguments": {},
+            "exampleDecodedResult": {
+                "configured": true,
+                "grill_control": "disabled",
+                "live_verified": false
+            },
+            "caveats": [
+                "configured means stored encrypted connection exists, not valid auth or a live grill.",
+                "live_verified is currently constant false, not persisted live acceptance."
+            ]
+        }
+    ],
+    "unavailableOperations": [
+        {
+            "operation": "change chamber setpoint",
+            "status": "not implemented"
+        },
+        {
+            "operation": "change probe target or timer",
+            "status": "not implemented"
+        },
+        {
+            "operation": "Super Smoke / Keep Warm",
+            "status": "not implemented"
+        },
+        {
+            "operation": "shutdown",
+            "status": "not implemented"
+        },
+        {
+            "operation": "remote ignition",
+            "status": "not supported or planned"
+        },
+        {
+            "operation": "closed-loop automation",
+            "status": "not implemented; advisory only"
+        }
+    ],
+    "errorExample": {
+        "content": [
+            {
+                "type": "text",
+                "text": "No fresh WiFIRE message arrived. Grill may be offline or passive telemetry unavailable; use the Traeger app."
+            }
+        ],
+        "isError": true
+    },
+    "$defs": {
+        "probe": {
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "type": "string"
+                },
+                "connected": {
+                    "type": "boolean"
+                },
+                "temperature_f": {
+                    "type": ["number", "null"]
+                },
+                "target_f": {
+                    "type": ["number", "null"]
+                }
+            },
+            "required": ["channel", "connected", "temperature_f", "target_f"],
+            "additionalProperties": false
+        },
+        "snapshot": {
+            "type": "object",
+            "properties": {
+                "grill_id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "received_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "connected": {
+                    "type": "boolean"
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "Sleeping",
+                        "Idle",
+                        "Igniting",
+                        "Preheating",
+                        "Manual Cook",
+                        "Custom Cook",
+                        "Cool Down",
+                        "Shutdown",
+                        "Offline",
+                        "Unknown"
+                    ]
+                },
+                "reported_units": {
+                    "enum": ["F", "C", null]
+                },
+                "grill_f": {
+                    "type": ["number", "null"]
+                },
+                "setpoint_f": {
+                    "type": ["number", "null"]
+                },
+                "pellets_pct": {
+                    "type": ["number", "null"],
+                    "minimum": 0,
+                    "maximum": 100
+                },
+                "probes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/probe"
+                    }
+                }
+            },
+            "required": [
+                "grill_id",
+                "name",
+                "received_at",
+                "connected",
+                "mode",
+                "reported_units",
+                "grill_f",
+                "setpoint_f",
+                "pellets_pct",
+                "probes"
+            ],
+            "additionalProperties": false
+        }
+    }
+}

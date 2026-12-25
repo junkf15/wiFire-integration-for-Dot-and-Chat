@@ -1,0 +1,274 @@
+# MCP agent interface — WiFIRE Cook Monitor
+
+**Interface version:** 0.1.0 · **Status:** experimental, monitor-only
+
+This is the operational contract for ChatGPT, Dot, Codex or another MCP-capable
+agent. The checked-in [machine-readable contract](mcp/tool-contract.json) records
+the actual published tool names, input and response schemas, examples and
+limitations. Use live tool discovery as the source of truth if a deployment and
+this file differ. Do not infer functionality from the repository description.
+
+## 1. Connect an account before requesting live data
+
+1. The owner opens their own private Sites-hosted WiFIRE Cook Monitor page and
+   elects to link their Traeger account. They enter credentials **only on that
+   clearly labeled private page**; never ask them to paste passwords, cookies,
+   signed URLs or tokens into an AI conversation.
+2. Call `connection_status` with an empty object. `configured=true` means the
+   encrypted local connection row exists. It does **not** mean the upstream
+   credentials are still valid or a grill is online.
+3. Call `list_grills` with an empty object. Use only the ID returned by this
+   account's inventory. If more than one grill exists, ask which grill to monitor;
+   never guess a device ID.
+4. Call `get_live_snapshot` for that grill. Check `connected`, receipt time,
+   units and probe channel. Compare the first actual fresh reading with the user's
+   Traeger app before describing the integration as hardware-verified.
+5. With the owner's request, periodically take snapshots and call
+   `get_cook_history` to summarize recorded measurements. Keep the native grill
+   app, alarms and physical supervision active.
+
+The owner-private gateway validates the ChatGPT caller before dispatch to the
+Worker. The Worker uses the site-scoped verified identity, not an owner ID passed
+in tool parameters. A different MCP host needs an equivalent authenticated
+gateway; never expose this Worker directly with client-spoofable identity headers.
+
+## 2. Protocol and envelope
+
+- Transport: stateless JSON-RPC over HTTPS, `POST /mcp`.
+- Site discovery: `server/discover` advertises `2026-07-28` and tool capability.
+- `initialize` returns protocol version, tool capability and server info.
+- `notifications/initialized` produces HTTP 202 with no body; `tools/list`
+  returns the supported tool definitions.
+- `tools/call` receives `params.name` and `params.arguments`.
+- The current implementation returns one MCP text content block with serialized
+  JSON for success, or sanitized human-readable text for a tool failure.
+  Inspect `isError` **before** parsing the text. The MCP wrapper may expose the
+  result in its own representation; follow that client's tool response schema.
+- Invalid JSON: JSON-RPC error `-32700`, HTTP 400. Structurally invalid request:
+  `-32600`, HTTP 400. Unknown RPC method: `-32601`. Tool failures use the MCP
+  result envelope with `isError=true`; they are not a successful measurement.
+
+Example (fictional grill ID and temperatures, not a real cook):
+
+```json
+{
+    "jsonrpc": "2.0",
+    "id": 42,
+    "method": "tools/call",
+    "params": {
+        "name": "get_live_snapshot",
+        "arguments": {
+            "grill_id": "example-grill"
+        }
+    }
+}
+```
+
+Illustrative result wrapper (text field is JSON encoded):
+
+```json
+{
+    "jsonrpc": "2.0",
+    "id": 42,
+    "result": {
+        "content": [
+            {
+                "type": "text",
+                "text": "{\"grill_id\":\"example-grill\",\"connected\":true,\"grill_f\":225}"
+            }
+        ],
+        "isError": false
+    }
+}
+```
+
+The text above is abbreviated to demonstrate envelope encoding. A full snapshot
+has the fields in section 3 and in the contract file.
+
+## 3. Available tools and exact inputs/outputs
+
+### connection_status
+
+**Purpose:** Check whether the owner has a locally saved encrypted connection.
+**Input:** `{}`. No parameters accepted by the published schema.
+**Upstream activity:** None. Queries the owner's local D1 connection row.
+**Side effects:** None.
+
+Example decoded response:
+
+```json
+{
+    "configured": true,
+    "grill_control": "disabled",
+    "live_verified": false
+}
+```
+
+`live_verified` is currently hard-coded false. Even after a successful snapshot,
+do not use this flag as evidence of a telemetry failure. It is a placeholder, not
+a persisted hardware-acceptance status.
+
+### list_grills
+
+**Purpose:** Retrieve the authenticated owner's current Traeger grill inventory.
+**Input:** `{}`. No parameters.
+**Upstream activity:** If necessary refresh Cognito auth, then GET the owner's
+account inventory. Server filters the result to valid grill identifiers and names.
+**Side effects:** May refresh the encrypted local token bundle. No grill command.
+
+```json
+{
+    "grills": [
+        {
+            "grill_id": "example-grill",
+            "name": "Example grill"
+        }
+    ]
+}
+```
+
+An empty array means no valid grill was returned. It is not evidence the account
+has never owned one. Invalid/missing upstream inventory should be surfaced as an
+error, not treated as an empty result.
+
+### get_live_snapshot
+
+**Purpose:** Try a fresh WiFIRE telemetry observation and record it if connected.
+**Inputs:** `{"grill_id":"example-grill"}`. The string is optional only when
+exactly one accessible grill exists. Do not submit arbitrary IDs or blank strings.
+**Upstream activity:** Authenticate, re-read inventory, request a short-lived
+signed MQTT transport URL, subscribe to exactly the selected grill's update
+topic, acknowledge MQTT protocol reception and wait for a non-retained state.
+**Side effects:** Inserts a connected normalized sample into the owner-scoped
+local database. Does **not** change the actual grill. This is why the published
+MCP annotation `readOnlyHint=false` is appropriate for the tool's database side
+effect even though it is device-read-only.
+
+Full illustrative decoded response:
+
+```json
+{
+    "grill_id": "example-grill",
+    "name": "Example grill",
+    "received_at": "2026-01-01T18:30:00.000Z",
+    "connected": true,
+    "mode": "Manual Cook",
+    "reported_units": "F",
+    "grill_f": 227,
+    "setpoint_f": 225,
+    "pellets_pct": 45,
+    "probes": [
+        {
+            "channel": "W1",
+            "connected": true,
+            "temperature_f": 100,
+            "target_f": 145
+        }
+    ]
+}
+```
+
+| Field | Type | Interpretation |
+| --- | --- | --- |
+| `grill_id` | string | Exact account-owned identifier |
+| `name` | string | Display name, not a stable identity |
+| `received_at` | UTC ISO-8601 string | Worker receipt time, **not device measurement time** |
+| `connected` | boolean | Device-reported connection flag in the accepted packet |
+| `mode` | string | Mapped status, including `Unknown` if unrecognized |
+| `reported_units` | F, C, null | Explicit upstream units used for conversion |
+| `grill_f` | number/null | Reported grill chamber temperature in Fahrenheit |
+| `setpoint_f` | number/null | Reported chamber setpoint, not a request to change it |
+| `pellets_pct` | number/null | Hopper percentage when the device reports a connected pellet sensor |
+| `probes` | array | One record per recognized wired or Bluetooth accessory |
+| `probes[].channel` | string | Accessory channel or UUID; compare the same channel between readings |
+| `probes[].connected` | boolean | Both grill and accessory report connected |
+| `probes[].temperature_f` | number/null | Actual reported probe temperature in Fahrenheit |
+| `probes[].target_f` | number/null | Reported target/alert setting; not a control confirmation |
+
+Temperatures use Fahrenheit regardless of original units. `null` means unavailable,
+unrecognized units, disconnected, invalid or outside the sanity filter. It is
+not zero. A real hopper zero is allowed if the pellet sensor is available.
+A packet with `connected=false` is returned but **not** written as a connected
+sample; it has null chamber/target readings. Do not treat that packet as a fresh
+temperature observation.
+
+### get_cook_history
+
+**Purpose:** Retrieve local samples, not Traeger's complete cook history.
+**Inputs:** Required `grill_id`; optional integer `hours` (default 12, allowed
+1–168). Runtime clamps integers to this range, uses 12 for omitted/nonintegers.
+Always use the published input schema.
+**Upstream activity:** None. Owner- and grill-scoped SQLite query.
+**Side effects:** None.
+
+```json
+{
+    "grill_id": "example-grill",
+    "hours": 6
+}
+```
+
+Decoded response structure:
+
+```json
+{
+    "samples": [],
+    "note": "Sampled readings only; gaps and no data are not evidence of grill status."
+}
+```
+
+Each nonempty sample has the full snapshot schema above. The query limits
+results to the most recent 600 in the requested window and returns ascending
+receipt-time order. Existing historical data for that owner can be returned even
+when they disconnect. It cannot establish current grill connection or fill gaps.
+
+## 4. Error handling and agent expectations
+
+- Missing owner identity: tool failure `Authentication required.`
+- No saved connection: ask the owner to connect using their private setup page.
+- Expired or invalid auth/unsupported MFA: reconnect or use Traeger's own app;
+  never attempt to bypass a provider challenge.
+- Invalid/ambiguous grill: use the inventory and select explicitly.
+- Unrecognized MQTT URL or rejected WebSocket: stop, report sanitized error.
+- No fresh message within bounded deadline: do not infer grill shutdown, safe
+  state, probe reading or food temperature. Ask for an app screenshot or allow
+  the next authorized check.
+- Generic internal error: do not fabricate an upstream diagnosis or expose raw
+  logs or authentication material.
+- Comparisons and forecasts: keep receipt timestamps in UTC, display the user's
+  local timezone separately. Compare like probes, report time gaps, state
+  assumptions, and label any finish estimate as an estimate. If readings are
+  sparse, use the native app and user judgement rather than extrapolating.
+
+Sample error:
+
+```json
+{
+    "content": [
+        {
+            "type": "text",
+            "text": "No fresh WiFIRE message arrived. Grill may be offline or passive telemetry unavailable; use the Traeger app."
+        }
+    ],
+    "isError": true
+}
+```
+
+## 5. Controls: what exists versus what is planned
+
+| Desired operation | Current MCP availability | Response / next step |
+| --- | --- | --- |
+| Read chamber, probe, target, pellet level, mode | Implemented, live hardware unverified | Snapshot or explicit error |
+| Read historical samples | Implemented | Sample list and gap caveat |
+| Change chamber setpoint | **Not implemented** | Unsupported tool; user adjusts in native app |
+| Set probe alert/target or cooking timer | **Not implemented** | Unsupported tool; user adjusts in native app |
+| Toggle Super Smoke or Keep Warm | **Not implemented** | Unsupported tool; user adjusts in native app |
+| Shutdown | **Not implemented** | User uses native app or controls |
+| Remote ignition | **Not supported or planned** | Physical start only |
+| Automatically hit a finish time | **Advisory only** | Estimate from actual observations; no grill changes |
+
+Nothing in this file grants authorization to control the grill or invent a tool
+name. The proposed supervised control architecture and acceptance gates live in
+[CONTROL_ROADMAP.md](docs/CONTROL_ROADMAP.md). Use external/local safety and
+native Traeger alarms; never rely on AI or this integration for safe unattended
+operation, emergency response or food-temperature certification.

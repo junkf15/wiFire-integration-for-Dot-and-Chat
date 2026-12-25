@@ -32,3 +32,22 @@ npm run validate
 ```
 
 JavaScript uses ESLint's recommended rules, including the script embedded in the UI. JSON and workflow YAML are parsed; shell scripts receive Bash syntax checks and the SQLite migration is actually executed against an in-memory DB with synthetic owners. Grep rules reject obvious hard-coded secret patterns, private deployment identifiers, insecure TLS configuration, and device-command endpoints in the current read-only production adapter. Negative fixture tests verify the grep rules fail as expected. These checks are guardrails, not a comprehensive security audit or evidence of live device interoperability. A separate real-device acceptance test is still required before enabling physical control.
+
+## Documentation index
+
+| Guide | What it covers |
+| --- | --- |
+| [MCP.md](MCP.md) | Agent-facing tools, exact parameters, responses, error handling and current unavailable controls |
+| [Machine-readable MCP tool contract](mcp/tool-contract.json) | Actual discovery schemas and annotations, documented output schemas and examples |
+| [Architecture](docs/ARCHITECTURE.md) | Data flow, source sections and design decisions |
+| [Data model](docs/DATA_MODEL.md) | Sensor mapping, units, status codes, missing values and immutable database migration |
+| [Security](docs/SECURITY.md) | Identity, authentication, token storage, threat model and failure boundaries |
+| [Deployment](docs/DEPLOYMENT.md) | Local build, private hosted configuration and safe contribution workflow |
+| [Testing](docs/TESTING.md) | CI jobs, fixture coverage and separate live-device acceptance checklist |
+| [Control roadmap](docs/CONTROL_ROADMAP.md) | Future supervised control requirements and explicit current limits |
+| [Editor guide](docs/EDITOR_GUIDE.md) | Human-readable comments, style and Notepad++ syntax highlighting |
+
+See [AGENTS.md](AGENTS.md) for repository-specific instructions. The canonical
+published discovery schema is returned by tools/list; keep the machine-readable
+contract synchronized with it. The current adapter exposes no grill control
+functions, and future planned operations are not part of the MCP contract.
