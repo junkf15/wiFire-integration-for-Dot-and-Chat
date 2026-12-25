@@ -2,26 +2,33 @@ name: Validate WiFIRE adapter
 on:
   push:
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: wifire-ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --check worker/index.js
-      - run: npm test
-      - run: npm run build
-      - run: npm run validate
-      - name: Check schema
+          cache: npm
+      - name: Install pinned lint dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Lint JavaScript, embedded UI, JSON, YAML and shell
+        run: npm run lint
+      - name: Check read-only boundaries and obvious sensitive values (grep)
+        run: npm run grep
+      - name: Unit and negative regression tests
+        run: npm test
+      - name: Verify SQL migrations and data isolation
+        run: npm run check:schema
+      - name: Build and validate Worker artifact
         run: |
-          python3 - <<'PY'
-          import sqlite3
-          from pathlib import Path
-          db = sqlite3.connect(':memory:')
-          db.executescript(Path('drizzle/0000_wifire.sql').read_text())
-          assert db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('connections','samples')").fetchone()[0]==2
-          PY
+          npm run build
+          npm run validate

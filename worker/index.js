@@ -38,7 +38,7 @@ async function cognito(authFlow, params, fetcher=fetch) {
   },fetcher);
   if (result.ChallengeName) throw safeError("Traeger requires an additional sign-in challenge. This prototype does not support it.");
   const a=result.AuthenticationResult;
-  if (!a?.IdToken || !Number.isFinite(Number(a.ExpiresIn))) throw safeError("Traeger authentication was not confirmed.");
+  if (typeof a?.IdToken!=="string" || !a.IdToken || !Number.isFinite(Number(a.ExpiresIn)) || Number(a.ExpiresIn)<=0) throw safeError("Traeger authentication was not confirmed.");
   return {idToken:a.IdToken,refreshToken:a.RefreshToken??params.REFRESH_TOKEN,expiresAt:Date.now()+Number(a.ExpiresIn)*1000};
 }
 async function key(env) {
@@ -84,7 +84,7 @@ function validSignedURL(raw) {
   let u;try{u=new URL(raw)}catch{throw safeError("Invalid MQTT connection URL.");}
   // AWS IoT regional hostname only; do not forward a signed URL elsewhere.
   if(u.protocol!=="wss:" || !/^[a-z0-9-]+\.iot\.us-west-2\.amazonaws\.com$/i.test(u.hostname) ||
-      (u.port && u.port!=="443") || u.username || u.password || u.pathname!=="/mqtt")
+      (u.port && u.port!=="443") || u.username || u.password || u.hash || u.pathname!=="/mqtt")
     throw safeError("Unexpected WiFIRE MQTT endpoint; connection stopped.");
   return u;
 }
@@ -199,6 +199,7 @@ async function executeTool(name,args,owner,env){
 }
 async function mcp(request,env){
   let p;try{p=await request.json();}catch{return json({jsonrpc:"2.0",id:null,error:{code:-32700,message:"Parse error"}},400);}
+  if(!p || typeof p!=="object" || Array.isArray(p) || p.jsonrpc!=="2.0" || typeof p.method!=="string")return json({jsonrpc:"2.0",id:null,error:{code:-32600,message:"Invalid request"}},400);
   const id=p.id??null,respond=result=>json({jsonrpc:"2.0",id,result});
   switch(p.method){
     case "server/discover":return respond({supportedVersions:["2026-07-28"],capabilities:{tools:{}}});

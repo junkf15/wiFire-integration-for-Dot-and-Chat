@@ -14,3 +14,21 @@ Version 0.1 is read-only: the adapter is deployed privately and its MCP discover
 - For a live acceptance test: user securely signs in through private connection UI; verify one account-owned grill matches actual app; compare measured temperatures and timestamp with the app; verify offline/disconnected states, unit conversion, good and bad auth, reconnect and at least three consecutive fresh readings. Note actual latency. Only then schedule log collection.
 - Control roadmap (not implemented): supervised per-cook authorization with a fixed maximum duration, target time, device/food-safe bounds, independent probe confirmation, freshness and plausibility rules, ramp rate and dwell limits, local user override/physical supervision, read-back verification and complete audit log. Never remotely ignite or rely on assistant as emergency/safety system. Loss of connectivity or probe readings must suspend control, not enforce blind writes. Hardware fault/shutdown/overshoot and food-temperature safety require independent local alarms.
 - Source references: upstream `custom_components/traeger/traeger.py`, `sensor.py`, `climate.py`, `const.py`, `tests/test_pellet_level_sensor.py`. Upstream code is not a direct Sites runtime dependency; the relevant auth/telemetry pieces were adapted into Worker ESM.
+
+## Pull request quality gates
+
+Use a feature branch and open a pull request; the repository owner provides final merge approval. CI runs on all pushes and PRs and can be run manually. It has no deployment step, production credentials, networked grill tests, or automatic merge.
+
+From a fresh checkout (Node 22 LTS, Bash, Python 3):
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run lint
+npm run grep
+npm test
+npm run check:schema
+npm run build
+npm run validate
+```
+
+JavaScript uses ESLint's recommended rules, including the script embedded in the UI. JSON and workflow YAML are parsed; shell scripts receive Bash syntax checks and the SQLite migration is actually executed against an in-memory DB with synthetic owners. Grep rules reject obvious hard-coded secret patterns, private deployment identifiers, insecure TLS configuration, and device-command endpoints in the current read-only production adapter. Negative fixture tests verify the grep rules fail as expected. These checks are guardrails, not a comprehensive security audit or evidence of live device interoperability. A separate real-device acceptance test is still required before enabling physical control.
