@@ -79,13 +79,20 @@ test("documented MCP tool names, arguments and annotations exactly match discove
     );
     const actual = (await response.json()).result.tools;
     // Omit documentation-only fields from comparison: discovery remains authoritative.
-    const documented = contract.tools.map(({ name, description, inputSchema, annotations }) => ({
-        name,
-        description,
-        inputSchema,
-        annotations,
-    }));
-    assert.deepEqual(documented, actual);
+    // Output schema is documentation-only for legacy data tools; the render
+    // tool advertises its output schema and UI metadata explicitly.
+    const fields = ["name", "title", "description", "inputSchema", "annotations", "_meta"];
+    const project = (tool) =>
+        Object.fromEntries(
+            fields.filter((key) => Object.hasOwn(tool, key)).map((key) => [key, tool[key]]),
+        );
+    const documented = contract.tools.map(project);
+    assert.deepEqual(documented, actual.map(project));
+    const ui = actual.find((tool) => tool.name === "open_cook_dashboard");
+    assert.deepEqual(
+        contract.tools.find((tool) => tool.name === ui.name).outputSchema,
+        ui.outputSchema,
+    );
 });
 
 test("every tool has a valid illustrative input and output, with no invented controls", () => {
@@ -95,6 +102,7 @@ test("every tool has a valid illustrative input and output, with no invented con
         "get_cook_history",
         "get_live_snapshot",
         "list_grills",
+        "open_cook_dashboard",
     ]);
     for (const tool of contract.tools) {
         assert.ok(tool.sideEffects);

@@ -5,6 +5,8 @@
  * The upstream auth, subscribed MQTT topic and sensor fields were adapted
  * from custom_components/traeger/traeger.py and sensor.py. No commands are exposed.
  */
+import { WIDGET_URI, WIDGET_META, WIDGET_HTML } from "./chat-widget.js";
+
 // ---------------------------------------------------------------------------
 // 1. SERVICE CONSTANTS, RESPONSE HELPERS AND SENSOR PRIMITIVES
 // ---------------------------------------------------------------------------
@@ -105,6 +107,11 @@ const inRange = (v, a, b) => (v !== null && v >= a && v <= b ? v : null);
  * @returns {boolean} True only for true, 1 or "1".
  */
 const active = (v) => v === true || v === 1 || v === "1";
+/**
+ * Read a reported switch flag without inventing an off state when unsupported.
+ * Input: upstream boolean or numeric flag. Output: true, false, or null.
+ */
+const reportedFlag = (v) => (active(v) ? true : v === false || v === 0 || v === "0" ? false : null);
 // Upstream status-code dictionary; missing/unrecognized codes are reported as "Unknown".
 // These are observations, not commands and not proof that a grill can be controlled.
 const modes = {
@@ -662,6 +669,19 @@ function normalizeState(state, grill, ts = nowISO()) {
                 },
             ];
         });
+    // Upstream switch.py field mappings are reported as observations only:
+    // status wins; settings is the fallback. Missing/unknown remains null.
+    const settings = state.settings ?? {};
+    const timerEnd = number(s.cook_timer_end),
+        timerNow = number(s.time);
+    const reported_settings = {
+        super_smoke: connected ? reportedFlag(s.smoke ?? settings.smoke) : null,
+        keep_warm: connected ? reportedFlag(s.keepwarm ?? settings.keepwarm) : null,
+        timer_seconds_remaining:
+            connected && timerEnd !== null && timerEnd > 0 && timerNow !== null && timerNow > 0
+                ? inRange(Math.max(0, Math.floor(timerEnd - timerNow)), 0, 86400)
+                : null,
+    };
     // Return a stable, minimal schema. Sensor capability is needed for pellet level.
     return {
         grill_id: grill.grill_id,
@@ -677,6 +697,7 @@ function normalizeState(state, grill, ts = nowISO()) {
                 ? inRange(number(s.pellet_level), 0, 100)
                 : null,
         probes,
+        reported_settings,
     };
 }
 /**
@@ -716,6 +737,28 @@ async function capture(owner, env, grillId, fetcher = fetch) {
 // readable contract for response examples, null semantics and side effects.
 // get_live_snapshot is not read-only with respect to the local sample database,
 // but it is read-only with respect to the physical grill.
+/** Dashboard response schema for the render tool. History may include older samples lacking additional settings. */
+const dashboardOutputSchema = {
+    type: "object",
+    properties: {
+        configured: { type: "boolean" },
+        grills: {
+            type: "array",
+            items: {
+                type: "object",
+                properties: { grill_id: { type: "string" }, name: { type: "string" } },
+                required: ["grill_id", "name"],
+                additionalProperties: false,
+            },
+        },
+        selected_grill_id: { type: ["string", "null"] },
+        samples: { type: "array", maxItems: 20, items: { type: "object" } },
+        note: { type: "string" },
+        grill_control: { const: "disabled" },
+    },
+    required: ["configured", "grills", "selected_grill_id", "samples", "note", "grill_control"],
+    additionalProperties: false,
+};
 const tools = [
     {
         name: "list_grills",
@@ -755,6 +798,26 @@ const tools = [
         annotations: { readOnlyHint: true },
     },
     {
+        name: "open_cook_dashboard",
+        title: "Open WiFIRE cook dashboard",
+        description:
+            "Render an in-chat WiFIRE dashboard with stored cook samples and read-only refresh controls. Use when the owner asks to open, pin, or view the grill dashboard in this conversation. A compatible host can keep it visible in picture-in-picture; otherwise it stays inline. No physical control.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                grill_id: {
+                    type: "string",
+                    description:
+                        "Optional ID from list_grills; omit for single grill or owner selection.",
+                },
+            },
+            additionalProperties: false,
+        },
+        outputSchema: dashboardOutputSchema,
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        _meta: { ui: { resourceUri: WIDGET_URI }, "openai/outputTemplate": WIDGET_URI },
+    },
+    {
         name: "connection_status",
         description:
             "Check whether private encrypted Traeger sign-in has been configured, without returning credentials.",
@@ -783,6 +846,45 @@ async function executeTool(name, args, owner, env) {
                 grill_control: "disabled",
                 live_verified: false,
             };
+        case "open_cook_dashboard": {
+            // Read state/inventory/history, not live device settings. The UI is a view.
+            const status = await executeTool("connection_status", {}, owner, env);
+            const empty = {
+                configured: status.configured,
+                grills: [],
+                selected_grill_id: null,
+                samples: [],
+                note: "Recorded samples only; select a grill to view history.",
+                grill_control: "disabled",
+            };
+            if (!status.configured)
+                return {
+                    ...empty,
+                    note: "Connect your account on the private WiFIRE setup page first.",
+                };
+            const grills = await listGrills(await getAuth(owner, env));
+            const selected = args.grill_id
+                ? grills.find((g) => g.grill_id === args.grill_id)
+                : grills.length === 1
+                  ? grills[0]
+                  : null;
+            if (args.grill_id && !selected)
+                throw safeError("Choose a grill ID from your account inventory.");
+            if (!selected) return { ...empty, grills };
+            const history = await executeTool(
+                "get_cook_history",
+                { grill_id: selected.grill_id, hours: 12 },
+                owner,
+                env,
+            );
+            return {
+                ...empty,
+                grills,
+                selected_grill_id: selected.grill_id,
+                samples: history.samples.slice(-20),
+                note: history.note,
+            };
+        }
         case "list_grills":
             return { grills: await listGrills(await getAuth(owner, env)) };
         case "get_live_snapshot":
@@ -844,17 +946,50 @@ async function mcp(request, env) {
         respond = (result) => json({ jsonrpc: "2.0", id, result });
     switch (p.method) {
         case "server/discover":
-            return respond({ supportedVersions: ["2026-07-28"], capabilities: { tools: {} } });
+            return respond({
+                supportedVersions: ["2026-07-28"],
+                capabilities: { tools: {}, resources: {} },
+            });
         case "initialize":
             return respond({
                 protocolVersion: "2026-07-28",
-                capabilities: { tools: {} },
+                capabilities: { tools: {}, resources: {} },
                 serverInfo: { name: "WiFIRE Cook Monitor", version: "0.1.0" },
             });
         case "notifications/initialized":
             return new Response(null, { status: 202 });
         case "tools/list":
             return respond({ tools });
+        // MCP App resource is static markup; no personal/account data appears in it.
+        case "resources/list":
+            return respond({
+                resources: [
+                    {
+                        uri: WIDGET_URI,
+                        name: "WiFIRE cook dashboard",
+                        description: "Private read-only cook dashboard for the MCP Apps host.",
+                        mimeType: "text/html;profile=mcp-app",
+                        _meta: WIDGET_META,
+                    },
+                ],
+            });
+        case "resources/read":
+            if (p.params?.uri !== WIDGET_URI)
+                return json({
+                    jsonrpc: "2.0",
+                    id,
+                    error: { code: -32002, message: "Resource not found" },
+                });
+            return respond({
+                contents: [
+                    {
+                        uri: WIDGET_URI,
+                        mimeType: "text/html;profile=mcp-app",
+                        text: WIDGET_HTML,
+                        _meta: WIDGET_META,
+                    },
+                ],
+            });
         // Resolve owner from trusted gateway, not the tool argument. Return sanitized errors.
         case "tools/call":
             try {
@@ -866,6 +1001,9 @@ async function mcp(request, env) {
                 );
                 return respond({
                     content: [{ type: "text", text: JSON.stringify(result) }],
+                    ...(p.params?.name === "open_cook_dashboard"
+                        ? { structuredContent: result }
+                        : {}),
                     isError: false,
                 });
             } catch (e) {

@@ -159,7 +159,13 @@ test("MCP tools list contains only read/telemetry tools, all calls require ident
     const list = (await res.json()).result.tools;
     assert.deepEqual(
         list.map((t) => t.name),
-        ["list_grills", "get_live_snapshot", "get_cook_history", "connection_status"],
+        [
+            "list_grills",
+            "get_live_snapshot",
+            "get_cook_history",
+            "open_cook_dashboard",
+            "connection_status",
+        ],
     );
     for (const t of list)
         await assert.rejects(executeTool(t.name, {}, null, {}), /Authentication required/);

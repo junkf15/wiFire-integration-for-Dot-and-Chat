@@ -74,3 +74,32 @@ serving time are preferences, not guarantees or substitutes for food safety.
 Sensor placement, cut geometry, ambient temperature, lid opening, grill setpoint
 and resting all change the forecast. Prefer measured observations, conservative
 uncertainty and candid reports of a late finish over unsafe acceleration.
+
+
+## Background execution independent of the app
+
+The account's encrypted token, reading tools and D1 samples are owned by the
+server. An authenticated cloud automation can collect measurements while the
+browser and native app are closed (provided the grill is online and the
+authorized connection remains valid). The inline/PiP dashboard is only a
+presentation of that data. Do not rely on iframe timers for background control.
+
+The available personal cloud task cadence may be limited or delayed; 30-minute
+sampling can document slow cooks but cannot serve as the sole closed-loop
+controller or real-time safety monitor. A finer autonomous plan requires a
+separately validated background scheduler/service and deterministic policy
+execution, not a chatbot being continuously awake. If the service misses a
+deadline or loses telemetry, suspend **all further writes** and let the native
+controller continue its last authorized setting; alert the owner and require
+physical supervision. Never assume that loss of data means the fire is out.
+Traeger's manufacturer safety guidance is at
+[Grill Fires](https://support.traeger.com/hc/en-us/articles/4407213071387-Grill-Fires)
+and [WiFIRE Lost Connection](https://support.traeger.com/hc/en-us/articles/4416217484443-WiFIRE-Grill-Lost-Connection).
+
+A planned control session should have owner, device, validated probe, UTC start
+and expiry, desired serving time, target food temperature, bounded chamber
+range, change-step and dwell limits, supported settings, fresh-state limit,
+manual takeover and audit data. Do not implement a write/default mode or
+persistent global authorization before independent dry-run and supervised
+hardware acceptance. The local grill and operator remain the authorities;
+no automation replaces manufacturer safeguards or presence near the grill.

@@ -9,7 +9,7 @@ additional deployment for the same intended app unless explicitly authorized.
 
 Prerequisites: Node.js 22 LTS (recent patch supporting ESLint 10), npm, Bash
 (Git Bash or WSL on Windows), Python 3 for SQLite/AST checks. Production code
-has no npm runtime dependency. Lint dependencies are development-only and locked.
+has no npm runtime dependency. Lint and esbuild dependencies are development-only and locked.
 
 ```sh
 git clone https://github.com/junkf15/wiFire-integration-for-Dot-and-Chat.git
@@ -33,7 +33,7 @@ dist/
 ```
 
 The generated `dist` folder is ignored by Git. Do not edit it directly; modify the
-canonical source and rebuild. Build copies the Worker ESM entry point, hosting
+canonical source and rebuild. Build bundles the Worker ESM entry point and static MCP App resource, then copies the hosting
 template and ordered SQL. Build validation parses the manifest and imports the
 Worker as ES module, checking the exported fetch handler.
 

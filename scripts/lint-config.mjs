@@ -21,15 +21,17 @@ assert.equal(workflow.permissions.contents, "read");
 assert.ok(workflow.jobs.checks.steps.length > 0);
 
 // The page JS is embedded in a worker template literal; lint the actual script as browser JS too.
-const worker = await readFile("worker/index.js", "utf8");
-const match = worker.match(/<script>([\s\S]*?)<\/script>/);
-assert.ok(match, "Expected embedded connection-page script");
-// Feed only the extracted real script to ESLint with the browser globals config.
+// Both the private webpage and the MCP App resource include a script literal.
+// Lint each actual embedded script with the browser/Worker ESLint globals.
 const eslint = new ESLint();
-const results = await eslint.lintText(match[1], { filePath: "worker/inline-ui.js" });
-// Format findings for terminal/CI output; warnings count as failures.
-const formatter = await eslint.loadFormatter("stylish");
-const formatted = await formatter.format(results);
-if (formatted) process.stdout.write(formatted);
-if (results.some((result) => result.errorCount || result.warningCount)) process.exitCode = 1;
+for (const path of ["worker/index.js", "worker/chat-widget.js"]) {
+    const source = await readFile(path, "utf8");
+    const match = source.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(match, "Expected embedded browser script in " + path);
+    const results = await eslint.lintText(match[1], { filePath: "worker/inline-ui.js" });
+    const formatter = await eslint.loadFormatter("stylish");
+    const formatted = await formatter.format(results);
+    if (formatted) process.stdout.write(formatted);
+    if (results.some((result) => result.errorCount || result.warningCount)) process.exitCode = 1;
+}
 console.log("JSON, workflow YAML and embedded browser JavaScript validated.");

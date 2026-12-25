@@ -94,3 +94,19 @@ decisions, not implemented settings. The history API is not a full database expo
   cut geometry and sensor placement make extrapolation uncertain.
 - Screenshots or handwritten readings, if separately available, should be
   labeled with source and observation time; they are not inserted by current MCP.
+
+
+## Additional reported settings (read-only)
+
+| Raw input | Output field | Interpretation |
+| --- | --- | --- |
+| status.smoke (otherwise settings.smoke) | reported_settings.super_smoke | true/1/"1" → on; false/0/"0" → off; otherwise null |
+| status.keepwarm (otherwise settings.keepwarm) | reported_settings.keep_warm | same explicit boolean rules; absent is unknown |
+| status.cook_timer_end and status.time | reported_settings.timer_seconds_remaining | finite positive timer endpoint/clock; nonnegative remaining seconds within 0–86400, otherwise null |
+
+These are source-informed read paths from upstream switch/sensor mappings.
+They may not be available on all models, and require native-app comparison.
+A disconnected grill returns null for these fields. Older stored JSON will lack
+this optional object, so readers must tolerate omission. No schema migration is
+necessary because normalized snapshots are stored as JSON. These fields report
+state, not an acknowledged command or permission to change it.

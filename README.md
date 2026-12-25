@@ -71,3 +71,24 @@ non-retained live snapshot and persisted history) succeeded on 25 December 2026.
 The owner confirmed the first reported temperatures matched the native app; full
 multi-sample acceptance, model-specific characterization and offline tests remain. This dashboard itself has been tested with synthetic fixtures,
 not deployed or validated on that device.
+
+
+## In-chat dashboard and background monitoring
+
+Invoke the WiFIRE plugin in an authorized private chat and ask to open the cook
+dashboard. The dedicated MCP render tool loads the same owner-scoped server
+history across chats. Where the host supports it, click **Keep visible (PiP)**
+to request a floating view; on mobile/unsupported hosts it may remain inline
+or open fullscreen. This is subject to host support and must be verified after
+deployment. An iframe is not an always-running process; optionally refresh
+stored log while visible or tap **Read live** for a new sample. The server still
+supports separately scheduled cloud reads even when native Traeger and ChatGPT
+views are closed. Additional reported smoke, keep-warm and timer setting states
+are source-informed and nullable; no grill controls have been enabled.
+
+Cloud task cadence and reliability must not be confused with the Traeger
+controller's local safety logic. For future control, a dedicated supervised
+per-cook policy would require explicit arming, verified fast/fresh feedback and
+read-back, bounded settings and a loss-of-connection stop-write rule; see the
+[control roadmap](docs/CONTROL_ROADMAP.md). No unattended heating or emergency
+control is implemented.
