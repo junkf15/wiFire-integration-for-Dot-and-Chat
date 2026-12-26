@@ -901,7 +901,7 @@ const tools = [
         description: "Prepare ONE exact supervised temperature or Super Smoke/Keep Warm adjustment. Re-reads actual state and creates a five-minute proposal; cannot perform a physical write. Owner must approve exact proposal onsite on private dashboard. No automatic control or ignition.",
         inputSchema:{type:"object",properties:{
             grill_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm"]},
-            value:{type:["number","boolean"],description:"Temperature in 5°F increments (165–350), or explicit boolean for switch."},
+            value:{type:["number","boolean"],description:"Temperature in 5°F increments (165–500; above 350 is an exact onsite sear proposal for the reviewed model), or explicit boolean for switch."},
             probe_channel:{type:"string",description:"User-confirmed connected probe channel."},
             confirmed_model:{type:"string",description:"Optional exact model independently confirmed by owner; only reviewed manufacturer profile supported and inventory conflicts fail closed."},
             resume_f:{type:"integer",minimum:165,maximum:350,description:"Required expected native resume temperature for Keep Warm OFF."},
@@ -1441,7 +1441,7 @@ const page = `<!doctype html>
                     <label for="control-kind">Adjustment</label>${fieldHelp("kind")}
                     <select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option></select>
                     <label for="control-temp">Setpoint °F / expected resume °F for Keep Warm OFF</label>${fieldHelp("temp")}
-                    <input id="control-temp" type="number" min="165" max="350" step="5" value="225" />
+                    <input id="control-temp" type="number" min="165" max="500" step="5" value="225" />
                     <label for="control-switch">Requested switch state</label>${fieldHelp("toggle")}
                     <select id="control-switch"><option value="true">On</option><option value="false">Off</option></select>
                     <button id="control-prepare" class="secondary">Prepare exact adjustment</button>
@@ -1876,7 +1876,7 @@ const page = `<!doctype html>
                     body.mode=byId("session-mode").value;
                     body.probe_channel=byId("session-probe").value.trim();
                     if(body.mode==="probe")body.target_f=requiredNumber("session-target","probe target in °F");
-                    if(body.mode==="timed")body.timed_setpoint_f=requiredNumber("session-timed","timed recipe setpoint (165–350°F, 5°F steps)");
+                    if(body.mode==="timed")body.timed_setpoint_f=requiredNumber("session-timed","timed recipe setpoint (165–500°F, 5°F steps; above 350°F is a separate sear)");
                     body.finish_at=requiredDate("session-finish","desired cook completion");
                     body.expires_at=requiredDate("session-expiry","authorization end");
                     body.min_f=requiredNumber("session-min","allowed minimum (165–350°F, 5°F steps)");
@@ -1975,7 +1975,7 @@ const page = `<!doctype html>
                 const body={grill_id:select.value,action};
                 if(action==="prepare"){
                     body.kind=byId("control-kind").value;
-                    body.value=body.kind==="temperature"?requiredNumber("control-temp","setpoint (165–350°F, 5°F steps)"):byId("control-switch").value==="true";
+                    body.value=body.kind==="temperature"?requiredNumber("control-temp","setpoint (165–500°F, 5°F steps; above 350°F is a separate sear)"):byId("control-switch").value==="true";
                     body.probe_channel=byId("control-probe").value.trim();
                     if(byId("control-model").value)body.confirmed_model=byId("control-model").value;
                     if(body.kind==="keep_warm"&&!body.value) body.resume_f=requiredNumber("control-temp","native resume temperature (165–350°F, 5°F steps)");

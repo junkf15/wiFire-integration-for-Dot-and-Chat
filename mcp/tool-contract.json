@@ -730,7 +730,7 @@
                             "number",
                             "boolean"
                         ],
-                        "description": "Temperature in 5°F increments (165–350), or explicit boolean for switch."
+                        "description": "Temperature in 5°F increments (165–500; above 350 is an exact onsite sear proposal for the reviewed model), or explicit boolean for switch."
                     },
                     "probe_channel": {
                         "type": "string",

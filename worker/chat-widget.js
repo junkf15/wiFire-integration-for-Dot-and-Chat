@@ -94,7 +94,7 @@ ${HELP_CSS}
             <label for="control-model">Confirmed native model (optional)</label>${fieldHelp("model")}<select id="control-model"><option value="">Use account model</option><option value="Ironwood XL">Ironwood XL</option></select>
             <label for="control-probe">Confirmed probe channel</label>${fieldHelp("probe")}<input id="control-probe" />
             <label for="control-kind">Setting</label>${fieldHelp("kind")}<select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option></select>
-            <label for="control-temp">Setpoint °F / resume °F for Keep Warm off</label>${fieldHelp("temp")}<input id="control-temp" type="number" min="165" max="350" step="5" value="225" />
+            <label for="control-temp">Setpoint °F / resume °F for Keep Warm off</label>${fieldHelp("temp")}<input id="control-temp" type="number" min="165" max="500" step="5" value="225" />
             <label for="control-switch">Switch state</label>${fieldHelp("toggle")}<select id="control-switch"><option value="true">On</option><option value="false">Off</option></select>
             <button id="control-prepare">Prepare proposal</button><button id="control-status">Check proposal status</button>
             <p id="control-info" class="muted">Owner approval takes place on the private dashboard.</p>
@@ -405,7 +405,7 @@ ${HELP_CSS}
             args.probe_channel=byId("control-probe").value.trim();
             if(!args.probe_channel)throw Error("Enter the exact connected probe channel shown in the probe cards.");
             if((args.kind==="temperature"||args.kind==="keep_warm"&&!args.value)&&!byId("control-temp").value)
-                throw Error("Enter the setpoint or expected resume temperature (165–350°F in 5°F steps).");
+                throw Error("Enter a setpoint (165–500°F) or expected resume temperature (165–350°F), in 5°F steps.");
             if(byId("control-model").value)args.confirmed_model=byId("control-model").value;
             if(args.kind==="keep_warm"&&!args.value)args.resume_f=Number(byId("control-temp").value);
         }

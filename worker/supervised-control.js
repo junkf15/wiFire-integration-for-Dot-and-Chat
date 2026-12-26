@@ -37,20 +37,24 @@ export function controlObservation(raw, receipt, inventoryModel = null, confirme
  * for Keep Warm off an explicitly confirmed native resume target.
  * Output: immutable normalized local proposal. No external calls.
  */
-export function parseAdjustment(args,timedSession=false) {
+export function parseAdjustment(args,timedSession=false,sessionAuthority=false) {
     const {grill_id, kind, value, probe_channel, resume_f, confirmed_model} = args;
     if (typeof grill_id !== "string" || !/^[\w.-]{1,128}$/.test(grill_id))
         throw new ControlRefusal("Choose a grill from the account inventory.");
     if (!timedSession && (typeof probe_channel !== "string" || !probe_channel || probe_channel.length > 100))
         throw new ControlRefusal("Select a connected probe explicitly. Enter the exact channel from live probe cards (1–100 characters).");
-    try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment. Choose Temperature (165–350°F in 5°F steps), or Super Smoke/Keep Warm with On or Off."); }
+    try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment. Choose Temperature (165–500°F in 5°F steps; above 350°F is an exact onsite sear proposal), or Super Smoke/Keep Warm with On or Off."); }
+    // An exact owner-directed sear is a separate one-shot operation, not an
+    // automated session step. Never widen the ordinary session envelope.
+    const sear=kind==="temperature"&&value>350;
+    if(sear&&(timedSession||sessionAuthority))throw new ControlRefusal("High-temperature sear requires a separate exact onsite proposal; automated sessions remain limited to 350°F.");
     if (kind === "keep_warm" && value === false &&
         (!Number.isInteger(resume_f) || resume_f < 165 || resume_f > 350 || resume_f % 5 !== 0))
         throw new ControlRefusal("Confirm the expected native cooking temperature before resuming from Keep Warm: 165–350°F in 5°F steps, matching the native resume setting.");
     if(confirmed_model!==undefined&&confirmed_model!==null&&!knownGrillModel(confirmed_model))
         throw new ControlRefusal("Confirmed model is not in the manufacturer-verified trial catalog. Use a recognized account model or confirm Ironwood XL only if that is the exact native model.");
     return {grill_id, kind, value, probe_channel:timedSession?null:probe_channel, timed_only:timedSession, resume_f:kind==="keep_warm"&&!value?resume_f:null,
-        confirmed_model:knownGrillModel(confirmed_model)?.model??null};
+        confirmed_model:knownGrillModel(confirmed_model)?.model??null,...(sear?{sear:true}:{})};
 }
 
 /**
@@ -70,8 +74,15 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
         obs.reported_fault !== false || !["device","device_and_manufacturer","manufacturer_inventory_model","manufacturer_owner_confirmed_model"].includes(obs.limit_source) || !fresh(obs.min_f) || !fresh(obs.max_f) ||
         obs.min_f >= obs.max_f || obs.min_f > snapshot.setpoint_f || obs.max_f < snapshot.setpoint_f)
         throw new ControlRefusal("Manual cook, fresh device clock, Fahrenheit, plausible actual/setpoint and trustworthy device or manufacturer-verified model limits are required. Check native manual mode, units, fault alerts and exact supported model; read live temperatures again.");
-    // In addition to native limits, this first trial is limited to 165–350°F,
-    // with ≤25°F per temperature change and no known low hopper or major swing.
+    // Ordinary adjustments and all session steps remain at 165–350°F.
+    // A high-temperature one-shot additionally requires the reviewed exact
+    // model, positive known fuel and explicit authorization of the full jump.
+    // It never grants a session or implicit follow-up temperature adjustment.
+    const sear=plan.kind==="temperature"&&plan.value>350&&plan.sear===true&&!plan.session_id&&!plan.timed_only;
+    if(plan.kind==="temperature"&&plan.value>350&&!sear)
+        throw new ControlRefusal("High-temperature sear requires a separate exact onsite proposal.");
+    if(sear&&(!knownGrillModel(obs.model)||!fresh(snapshot.pellets_pct)||snapshot.pellets_pct<=15))
+        throw new ControlRefusal("Sear requires the exact supported model and a known pellet level above 15%. Confirm model and check the hopper onsite.");
     if (snapshot.setpoint_f < 165 || snapshot.setpoint_f > 350 ||
         Math.abs(snapshot.grill_f-snapshot.setpoint_f) > 65 ||
         (fresh(snapshot.pellets_pct) && snapshot.pellets_pct <= 15))
@@ -91,8 +102,9 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
         throw new ControlRefusal("State changed or device clock did not advance. Prepare a new proposal.");
     if (plan.kind === "temperature") {
         if (flags.keep_warm || plan.value < obs.min_f || plan.value > obs.max_f ||
-            Math.abs(plan.value-snapshot.setpoint_f)>25)
+            (!sear&&Math.abs(plan.value-snapshot.setpoint_f)>25))
             throw new ControlRefusal("Temperature must be within device limits, within 25°F of current setpoint and Keep Warm off. Choose a smaller adjustment or use the native controller to resume first.");
+        if (sear&&flags.super_smoke)throw new ControlRefusal("Turn Super Smoke off in the native controller before searing.");
         if (flags.super_smoke && (plan.value < 185 || plan.value > 225))
             throw new ControlRefusal("Turn Super Smoke off before leaving the conservative 185–225°F band.");
     } else if (plan.kind === "super_smoke" && plan.value) {
@@ -117,7 +129,9 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
 export function verifiedReadback(plan, before, after, now = Date.now()) {
     try {
         if (!after?.connected || after.mode !== "Manual Cook" || after.reported_units !== "F" ||
-            !fresh(after.grill_f) || !fresh(after.setpoint_f) || after.setpoint_f<165 || after.setpoint_f>350 ||
+            !fresh(after.grill_f) || !fresh(after.setpoint_f) || after.setpoint_f<165 ||
+            after.setpoint_f>(plan.sear===true&&!plan.session_id&&plan.kind==="temperature"?500:350) ||
+            after.setpoint_f<after.control_observation?.min_f || after.setpoint_f>after.control_observation?.max_f ||
             after.control_observation?.reported_fault !== false ||
             after.control_observation?.model!==before.control_observation?.model ||
             after.control_observation?.min_f!==before.control_observation?.min_f ||
@@ -171,7 +185,7 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
         if(active)throw new ControlRefusal("Stop the active cook session before a separate one-shot trial.");
     }
     if (action==="prepare") {
-        const plan=parseAdjustment(args,sessionAuthority&&deps.timedMode===true);
+        const plan=parseAdjustment(args,sessionAuthority&&deps.timedMode===true,sessionAuthority);
         if(sessionAuthority)plan.session_id=deps.sessionId;
         const previous=await latest();
         if (previous && ["executing","uncertain"].includes(previous.status))
@@ -270,9 +284,9 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
         status=verifiedReadback(plan,snapshot,after,deps.now?.()??Date.now())?"verified":"uncertain";
         result={acknowledged:true,preflight:snapshot,message:status==="verified"?"Requested setting independently reported after the write. Check native controller.":"Write acknowledgement received, but matching fresh read-back not confirmed. Check native controller; no retry.",
             observed:{received_at:after.received_at,setpoint_f:after.setpoint_f,reported_settings:after.reported_settings}};
-    }catch{
+    }catch(error){
         status=mayHaveSent?"uncertain":"rejected";
-        result={acknowledged,preflight,message:mayHaveSent?"Write outcome uncertain. Check native controller onsite; no retry.":"Preflight failed; no device command sent. Prepare a new proposal after checking native controller."};
+        result={acknowledged,preflight,message:mayHaveSent?"Write outcome uncertain. Check native controller onsite; no retry.":error instanceof ControlRefusal?error.message+" No device command sent.":"Preflight failed; no device command sent. Prepare a new proposal after checking native controller."};
     }
     await env.DB.prepare("UPDATE control_plans SET status=?,result=? WHERE user_id=? AND grill_id=? AND plan_id=? AND status='executing'")
         .bind(status,JSON.stringify(result),owner,id,row.plan_id).run();

@@ -9,10 +9,10 @@ The adapter is deployed privately, with real MQTT readings confirmed in the nati
 - Auth: upstream Cognito USER_PASSWORD_AUTH; connection setup by the owner in a private site. Never send a password to ChatGPT or write it to source. Password only used to authenticate and discarded. Store refresh/ID tokens as AES-GCM ciphertext with owner identity as associated data; encryption key in a native runtime secret. Re-authentication required if challenge or refresh fails. No account-wide information or signed MQTT URL returned as tool results. Do not deploy any open/public audience.
 - MQTT: obtains short-lived signed URL from the upstream WiFIRE API; validates exact AWS regional IoT hostname and TLS; subscribes to only the account's requested grill. Passive telemetry does not send commands. In particular, upstream command 90 is intentionally omitted; if passive telemetry is unsupported, report timeout. MQTT retained frames never treated as current.
 - Logs: D1 SQLite, scoped by Sites authenticated owner, temperature samples only. A live read records one sample; this is not continuous or retrospective logging. Schedule sampling only after actual read verification and keep Traeger alerts active.
-- MCP: list_grills, get_live_snapshot, get_cook_history, get_cook_analysis, configure_weather_capture, open_cook_dashboard, connection_status, get_grill_adjustment, prepare_grill_adjustment, apply_grill_adjustment, revoke_grill_adjustment. No ignition, shutdown, probe-target, generic command or autonomous device control. Single-use supervised temperature/switch proposals are separate tools; apply is disabled by default.
+- MCP: list_grills, get_live_snapshot, get_cook_history, get_cook_analysis, configure_weather_capture, open_cook_dashboard, connection_status, get_grill_adjustment, prepare_grill_adjustment, apply_grill_adjustment, revoke_grill_adjustment. No ignition, shutdown, probe-target or generic command. Single-use supervised temperature/switch proposals and finite cook-session checkpoints are gated by separate runtime flags, disabled by default.
 - To develop: Node 20+; run `node --test tests/worker.test.mjs`, `bash scripts/build.sh`, `node scripts/validate-artifact.mjs`. Deploy only on an owner-private host using the supported Sites workflow, D1 binding DB, ordered SQL migration, and secret AUTH_ENCRYPTION_KEY (32 random bytes base64, do not commit). Change the project ID when creating your own Site. With external hosting, replace the Sites identity trust boundary with equivalent authenticated gateway.
 - For a live acceptance test: user securely signs in through private connection UI; verify one account-owned grill matches actual app; compare measured temperatures and timestamp with the app; verify offline/disconnected states, unit conversion, good and bad auth, reconnect and at least three consecutive fresh readings. Note actual latency. Only then schedule log collection.
-- Control roadmap (not implemented): supervised per-cook authorization with a fixed maximum duration, target time, device/food-safe bounds, independent probe confirmation, freshness and plausibility rules, ramp rate and dwell limits, local user override/physical supervision, read-back verification and complete audit log. Never remotely ignite or rely on assistant as emergency/safety system. Loss of connectivity or probe readings must suspend control, not enforce blind writes. Hardware fault/shutdown/overshoot and food-temperature safety require independent local alarms.
+- Control roadmap (implemented in fixtures, hardware acceptance pending): supervised per-cook authorization with a fixed maximum duration, target time, device-supported bounds and owner-selected food target, independent probe confirmation, freshness and plausibility rules, ramp rate and dwell limits, local user override/physical supervision, read-back verification and complete audit log. Never remotely ignite or rely on assistant as emergency/safety system. Loss of connectivity or probe readings must suspend control, not enforce blind writes. Hardware fault/shutdown/overshoot and food-temperature safety require independent local alarms.
 - Source references: upstream `custom_components/traeger/traeger.py`, `sensor.py`, `climate.py`, `const.py`, `tests/test_pellet_level_sensor.py`. Upstream code is not a direct Sites runtime dependency; the relevant auth/telemetry pieces were adapted into Worker ESM.
 
 ## Pull request quality gates
@@ -49,11 +49,12 @@ JavaScript uses ESLint's recommended rules, including the script embedded in the
 | [Cook session](docs/COOK_SESSION.md) | Single authorization, probe-guided or timed recipe logic, slow cloud checkpoints, override and delayed readback |
 | [Supervised controls](docs/SUPERVISED_CONTROLS.md) | Exact proposal, owner approval, trial gates and acceptance |
 | [Control roadmap](docs/CONTROL_ROADMAP.md) | Future supervised control requirements and explicit current limits |
+| [Live acceptance and next-cook checklist](docs/LIVE_ACCEPTANCE.md) | What real telemetry and one temperature write proved, outstanding tests, and next-cook procedure |
 | [Editor guide](docs/EDITOR_GUIDE.md) | Human-readable comments, style and Notepad++ syntax highlighting |
 
 See [AGENTS.md](AGENTS.md) for repository-specific instructions. The canonical
 published discovery schema is returned by tools/list; keep the machine-readable
-contract synchronized with it. The adapter exposes only gated one-shot supervised trial operations, disabled by default. No autonomous control operations are part of the MCP contract.
+contract synchronized with it. The adapter exposes gated one-shot adjustments and finite onsite-authorized cook checkpoints, disabled by default. See the MCP contract for exact authorization and limits.
 
 ## Connected browser dashboard
 
@@ -66,14 +67,11 @@ records a successful connected sample; **Refresh cook log** reads stored history
 only. The display distinguishes newly received telemetry from historical samples
 and explicitly labels a previous value as not current when a live request fails.
 All temperatures display in Fahrenheit; receipt times are rendered in the
-viewer's local timezone. This page does not provide continuous polling or
-physical control. Native alarms and supervision remain required.
+viewer's local timezone. This page provides manual live reads and a private gated control workflow, not continuous polling. Native alarms and supervision remain required.
 
 The first private hardware acceptance step (authenticated inventory, a
 non-retained live snapshot and persisted history) succeeded on 25 December 2026.
-The owner confirmed the first reported temperatures matched the native app; full
-multi-sample acceptance, model-specific characterization and offline tests remain. This dashboard itself has been tested with synthetic fixtures,
-not deployed or validated on that device.
+The owner confirmed the first reported temperatures matched the native app; multiple additional fresh samples were captured and the owner verified one small temperature adjustment. Model-specific characterization, switch trials, and repeatable end-to-end session acceptance remain.
 
 
 ## In-chat dashboard and background monitoring
@@ -87,14 +85,13 @@ deployment. An iframe is not an always-running process; optionally refresh
 stored log while visible or tap **Read live** for a new sample. The server still
 supports separately scheduled cloud reads even when native Traeger and ChatGPT
 views are closed. Additional reported smoke, keep-warm and timer setting states
-are source-informed and nullable; no grill controls have been enabled.
+are source-informed and nullable; the default control runtime is disabled.
 
 Cloud task cadence and reliability must not be confused with the Traeger
-controller's local safety logic. For future control, a dedicated supervised
-per-cook policy would require explicit arming, verified fast/fresh feedback and
-read-back, bounded settings and a loss-of-connection stop-write rule; see the
-[control roadmap](docs/CONTROL_ROADMAP.md). No unattended heating or emergency
-control is implemented.
+controller's local safety logic. The finite supervised per-cook policy requires
+explicit arming, fresh feedback, bounded settings, verified readback and a
+loss-of-connection stop-write rule; see the [control roadmap](docs/CONTROL_ROADMAP.md).
+No unattended heating or emergency control is implemented.
 
 ## Cook history and estimated target time
 
@@ -115,7 +112,9 @@ Unknown. The private dashboard can prepare, authorize and apply one exact
 temperature or switch proposal only after a separately approved live trial
 is enabled. The in-chat resource allows preparation/status, not approval.
 The owner retains native control, and every real write requires advancing
-device telemetry and later readback. See [supervised controls](docs/SUPERVISED_CONTROLS.md).
+device telemetry and later readback. An exact onsite sear proposal may request
+over 350°F up to the independently established model limit (maximum 500°F);
+automated cook-session control remains capped at 350°F. See [supervised controls](docs/SUPERVISED_CONTROLS.md).
 
 ## Bounded cook sessions
 

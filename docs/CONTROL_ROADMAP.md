@@ -2,7 +2,9 @@
 
 The repository goal includes adjusting temperatures and settings to meet
 a user-specified serving time and flavor preference. The supervised one-shot
-trial code is implemented, but **disabled by default and not hardware verified**.
+trial code is implemented and **disabled by default**. One small temperature
+change and independent readback succeeded; switch and session hardware
+acceptance remain outstanding.
 See [supervised controls](SUPERVISED_CONTROLS.md). No unattended or closed-loop
 control is available. A source merge is not authorization for a physical action.
 
@@ -31,7 +33,7 @@ control is available. A source merge is not authorization for a physical action.
 - **Ignition:** no remote ignition capability or plan; physical start remains
   with the operator.
 
-Temperature, Super Smoke and Keep Warm have gated typed trial proposals. Probe/timer writes, shutdown, unbounded control remain unavailable. Finite slow supervised sessions are implemented but disabled by default, pending hardware and scheduler acceptance. See [cook sessions](COOK_SESSION.md).
+Temperature, Super Smoke and Keep Warm have gated typed trial proposals. Probe/timer writes, shutdown, unbounded control remain unavailable. Finite slow supervised sessions are implemented but disabled by default, pending hardware and scheduler acceptance. A separate exact onsite sear proposal can request >350°F up to the reviewed model/native limit; no scheduled sear is enabled. See [cook sessions](COOK_SESSION.md).
 
 ## Command interface requirements for future per-cook autonomy
 
@@ -108,5 +110,6 @@ setup without expanding physical control or declaring unverified hardware accept
 See [dashboard troubleshooting](DASHBOARD_HELP.md).
 
 The cook chooses the internal target independently of USDA advisory guidelines.
-The single explicit authorization path and compact help do not broaden the
-physical actuator envelope or remote-start capabilities.
+The single session authorization and compact help do not broaden automatic
+control or remote-start capabilities. The separate sear pathway requires
+its own exact onsite proposal and independent hardware acceptance.

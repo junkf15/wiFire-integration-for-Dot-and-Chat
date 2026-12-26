@@ -15,7 +15,7 @@ command, indefinite permission, unattended heating, or emergency safety logic.
 1. Owner or agent prepares a draft with known account grill, exact model if
    inventory lacks it, cook mode, target/recipe, expected finish timestamp
    **before resting**, expiry (maximum six hours), and permitted chamber
-   minimum/maximum in 5°F steps, restricted to 165–350°F and actual effective
+   minimum/maximum in 5°F steps, restricted to 165–350°F (including timed mode and explicit session directions) and actual effective
    device/manufacturer limits. For serving at 6:30 after a 20-minute rest,
    use 6:10 as the target cooking-completion time.
 2. If a confirmed connected meat probe is present, use **Probe guided** mode.

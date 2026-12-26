@@ -61,9 +61,11 @@ after a failed request. Never blindly retry an uncertain adjustment.
 | Checkpoint paused / expired | Read its recorded reason; check native controller before authorizing a new cook |
 
 The single-adjustment proposal needs a confirmed connected probe, a
-specific setting, 165–350°F in 5°F steps (temperature within 25°F of
-current setpoint) or On/Off; Keep Warm OFF requires known resume
-temperature. Five-minute proposal expiry and native state gates still
+specific setting (165–500°F in 5°F steps) or On/Off. Ordinary temperature
+adjustments stay within 25°F of the current setpoint and at or below 350°F.
+An exact sear above 350°F requires the reviewed model, adequate known fuel,
+both switches off and a separate onsite one-shot approval. Keep Warm OFF
+requires known resume temperature 165–350°F. Five-minute proposal expiry and native state gates still
 apply. Existing approvals cannot bypass the runtime or write restrictions.
 
 History: blank end means now; 1–168 hours; inferred cook window; optional
