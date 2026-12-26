@@ -11,12 +11,13 @@ const COMMAND_ORIGIN = "https://mobile-iot-api.iot.traegergrills.io";
 /**
  * Convert a typed, validated operation into its only supported token.
  * Inputs: literal operation and value (Fahrenheit integer or boolean).
- * Output: upstream token; throws on anything else, including ignition,
+ * Output: upstream token; the caller separately enforces native and session
+ * bounds. Throws on anything else, including ignition,
  * shutdown, timer, arbitrary string, MQTT refresh or custom program.
  */
 export function encodeAdjustment(kind, value) {
     if (kind === "temperature" && Number.isInteger(value) && value >= 165 &&
-        value <= 350 && value % 5 === 0) return "11," + value;
+        value <= 500 && value % 5 === 0) return "11," + value;
     if (kind === "super_smoke" && typeof value === "boolean") return value ? "20" : "21";
     if (kind === "keep_warm" && typeof value === "boolean") return value ? "18" : "19";
     throw new Error("Unsupported supervised adjustment.");

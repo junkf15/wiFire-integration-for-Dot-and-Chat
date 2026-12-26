@@ -77,9 +77,15 @@ Keep all auth credentials and owner-specific IDs out of public source.
   setpoint must be available. Reject recognized positive fault indications,
   substantial chamber/setpoint discrepancy or known pellet level ≤15%.
   Absence of mapped fault indication is not proof that no faults exist.
-- Setpoint trial envelope 165–350°F inside independently established model/device limits; direct
-  temperature change ≤25°F per adjustment, Keep Warm off. No raising above
-  or lowering below trial envelope. If Super Smoke is on, stay within
+- Ordinary setpoint trial envelope 165–350°F inside independently established
+  model/device limits; direct temperature change ≤25°F per adjustment, Keep Warm
+  off. Exact owner-directed sear above 350°F in 5°F steps is a separate single-use
+  proposal, up to 500°F within the reviewed model/native limits. It requires an
+  explicit exact approved setpoint, known fuel >15%, selected connected probe,
+  and both Super Smoke and Keep Warm off. It starts from stable ordinary Manual
+  Cook and may make the requested larger jump only as that single direct action.
+  It does not enable autonomous searing. Use the native controller to lower
+  temperature or end the cook after searing. If Super Smoke is on, stay within
   185–225°F until explicitly disabled.
 - Super Smoke may be enabled only in the conservative 185–225°F band with
   Keep Warm off and native model support independently confirmed.
@@ -134,10 +140,11 @@ generic factory default.
 
 Any positive native limits still intersect (can only narrow) the documented
 range; contradictory, malformed, negative or conflicting model information
-fails closed. The supervised conservative 165–350°F envelope, 25°F max step,
-5°F increments, active manual mode, advancing timestamps, connected selected
-probe, runtime gate, exact browser authorization, atomic claim, dwell and
-readback remain unchanged. This resolves missing/zero metadata without
+fails closed. The conservative ordinary 165–350°F envelope and 25°F maximum
+step remain unchanged; the exact onsite sear exception is described above.
+Five-degree increments, active manual mode, advancing timestamps, connected
+probe, runtime gate, owner authorization, atomic claim, dwell and readback
+remain enforced. This resolves missing/zero metadata without
 asserting a nonexistent device-reported range. A model profile is not
 evidence of successful physical write.
 

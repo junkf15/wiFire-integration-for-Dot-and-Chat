@@ -121,7 +121,9 @@ The additive migration runs in the SQLite schema test alongside existing tables.
 readback/transport. It checks exact setpoint and on/off encoding, explicit
 runtime flag, browser-only approval, clock, limits, active state and probe,
 native override, expiry, revoke, atomic claim, minimum dwell and uncertain
-result no-retry lock. No real hardware messages. Test separately onsite after
+result no-retry lock. Exact high-temperature sear tests verify one approved
+synthetic write, native/model and fuel limits, switch incompatibility, and
+rejection under either session mode. No real hardware messages. Test separately onsite after
 express authorization, as described in [supervised controls](SUPERVISED_CONTROLS.md).
 
 Cook session tests exercise timed no-probe fallback without simulated core

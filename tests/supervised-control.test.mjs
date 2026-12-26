@@ -21,7 +21,7 @@ const sample=(t,extra={})=>({
     ...extra,
 });
 /** D1-compatible fixture wraps a real in-memory SQLite statement. */
-function fixture(enabled=true){
+function fixture(enabled=true,model=null){
     const db=new DatabaseSync(":memory:");
     db.exec(readFileSync(new URL("../drizzle/0002_control_plans.sql",import.meta.url),"utf8"));
     const env={WIFIRE_SUPERVISED_CONTROL:enabled?"enabled":"disabled",DB:{prepare(sql){
@@ -34,7 +34,7 @@ function fixture(enabled=true){
     const sent=[];
     const deps={now:()=>time,readFresh:async()=>{
         time+=2000;reads++;
-        return {snapshot:sample(time,{setpoint_f:setpoint,grill_f:setpoint,reported_settings:{...flags,timer_seconds_remaining:null}}),auth:{idToken:"fixture-bearer"}};
+        return {snapshot:sample(time,{setpoint_f:setpoint,grill_f:setpoint,reported_settings:{...flags,timer_seconds_remaining:null},...(model?{control_observation:{...sample(time).control_observation,model}}:{})}),auth:{idToken:"fixture-bearer"}};
     },submit:async(id,token,kind,value)=>{
         sent.push({id,token,kind,value});
         if(ambiguous)throw Error("Ambiguous timeout");
@@ -51,11 +51,12 @@ const approve=(f,id)=>f.call("approve",{plan_id:id,onsite:true,native_checked:tr
 
 test("Typed transport emits only the fixed three adjustments; no raw or ignition/shutdown token",async()=>{
     assert.equal(encodeAdjustment("temperature",230),"11,230");
+    assert.equal(encodeAdjustment("temperature",450),"11,450");
     assert.equal(encodeAdjustment("super_smoke",true),"20");
     assert.equal(encodeAdjustment("super_smoke",false),"21");
     assert.equal(encodeAdjustment("keep_warm",true),"18");
     assert.equal(encodeAdjustment("keep_warm",false),"19");
-    for(const [kind,value] of [["temperature",231],["temperature",400],["temperature","225"],["keep_warm","true"],["raw","17"],["ignite",true]])
+    for(const [kind,value] of [["temperature",231],["temperature",505],["temperature","225"],["keep_warm","true"],["raw","17"],["ignite",true]])
         assert.throws(()=>encodeAdjustment(kind,value),/Unsupported/);
     let calls=0;
     await submitAdjustment(grill,"fixture-bearer","temperature",230,async(url,opt)=>{
@@ -197,4 +198,36 @@ test("Ironwood XL exact verified catalog safely fills missing/zero limits, prese
     const snapshot=sample(start,{setpoint_f:275,grill_f:282,control_observation:{...p,device_at:new Date(start).toISOString(),reported_fault:false}});
     assert.equal(validateAdjustment(plan,snapshot,start),false);
     assert.throws(()=>validateAdjustment({...plan,value:310},snapshot,start),/within 25/);
+});
+
+// Exact sear is an explicit one-shot approval, never a session extension.
+test("Sear accepts an exact reviewed-model request and verifies one write",async()=>{
+    const f=fixture(true,"Ironwood XL"); f.override(285);
+    const p=(await f.call("prepare",{...request,value:450,confirmed_model:"Ironwood XL"})).plan;
+    assert.equal(p.requested.sear,true);
+    await assert.rejects(f.call("apply",{plan_id:p.id}),/approved/);
+    assert.equal(f.sent.length,0);
+    await approve(f,p.id);
+    const result=await f.call("apply",{plan_id:p.id});
+    assert.equal(result.plan.status,"verified");
+    assert.deepEqual(f.sent.map(({kind,value})=>({kind,value})),[{kind:"temperature",value:450}]);
+    await assert.rejects(f.call("apply",{plan_id:p.id}),/approved/);
+    assert.equal(f.sent.length,1);
+});
+
+test("Sear rejects unsupported model, low/unknown fuel, native limits, incompatible switches, and session authority",()=>{
+    const p=parseAdjustment({...request,value:450,confirmed_model:"Ironwood XL"});
+    const baseline=sample(start,{setpoint_f:285,grill_f:285});
+    const approvedModel={...baseline.control_observation,model:"Ironwood XL"};
+    assert.equal(validateAdjustment(p,{...baseline,control_observation:approvedModel},start),false);
+    assert.throws(()=>validateAdjustment(p,baseline,start),/exact supported model/);
+    for(const pellets_pct of [0,15,null])
+        assert.throws(()=>validateAdjustment(p,{...baseline,control_observation:approvedModel,pellets_pct},start),/pellet/);
+    assert.throws(()=>validateAdjustment(p,{...baseline,control_observation:{...approvedModel,max_f:425}},start),/device limits/);
+    for(const flags of [{super_smoke:true,keep_warm:false},{super_smoke:false,keep_warm:true}])
+        assert.throws(()=>validateAdjustment(p,{...baseline,control_observation:approvedModel,reported_settings:flags},start));
+    assert.throws(()=>parseAdjustment({...request,value:450},false,true),/automated sessions/);
+    assert.throws(()=>parseAdjustment({...request,value:450},true,true),/automated sessions/);
+    assert.throws(()=>validateAdjustment({...p,session_id:"fixture-session"},{...baseline,control_observation:approvedModel},start),/separate exact/);
+    for(const value of [451,505])assert.throws(()=>parseAdjustment({...request,value}),/Unsupported/);
 });
