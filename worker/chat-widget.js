@@ -4,6 +4,7 @@
  * The iframe never fetches Traeger, stores tokens or changes a physical setting.
  * All data comes through authenticated server tools invoked by the host.
  */
+import { fieldHelp, HELP_CSS } from "./dashboard-help.js";
 import { ANALYTICS_SCRIPT } from "./cook-analytics.js";
 
 export const WIDGET_URI = "ui://wifire/cook-dashboard-v1.html";
@@ -60,13 +61,14 @@ export const WIDGET_HTML = `<!doctype html>
         .badge { color:#ffa986; }
         th,td { border-color:#514d45; }
     }
+${HELP_CSS}
 </style>
 </head>
 <body>
     <div class="top"><h2>WiFIRE cook monitor</h2><span class="badge">MONITOR / PROPOSALS</span></div>
     <p id="state" class="muted" role="status" aria-live="polite">Connecting to the chat host…</p>
     <div id="connected" hidden>
-        <label for="grill">Grill</label> <select id="grill"></select>
+        <label for="grill">Grill</label>${fieldHelp("grill")} <select id="grill"></select>
         <div class="controls">
             <button id="pin">Keep visible (PiP)</button>
             <button id="inline" hidden>Back inline</button>
@@ -89,21 +91,22 @@ export const WIDGET_HTML = `<!doctype html>
         <details>
             <summary>Supervised adjustment proposal</summary>
             <p class="muted">Prepare one exact change here, then use the private dashboard to review and authorize it onsite. No command is sent by this widget.</p>
-            <label for="control-model">Confirmed native model (optional)</label><select id="control-model"><option value="">Use account model</option><option value="Ironwood XL">Ironwood XL</option></select>
-            <label for="control-probe">Confirmed probe channel</label><input id="control-probe" />
-            <label for="control-kind">Setting</label><select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option></select>
-            <label for="control-temp">Setpoint °F / resume °F for Keep Warm off</label><input id="control-temp" type="number" min="165" max="350" step="5" value="225" />
-            <label for="control-switch">Switch state</label><select id="control-switch"><option value="true">On</option><option value="false">Off</option></select>
+            <label for="control-model">Confirmed native model (optional)</label>${fieldHelp("model")}<select id="control-model"><option value="">Use account model</option><option value="Ironwood XL">Ironwood XL</option></select>
+            <label for="control-probe">Confirmed probe channel</label>${fieldHelp("probe")}<input id="control-probe" />
+            <label for="control-kind">Setting</label>${fieldHelp("kind")}<select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option></select>
+            <label for="control-temp">Setpoint °F / resume °F for Keep Warm off</label>${fieldHelp("temp")}<input id="control-temp" type="number" min="165" max="350" step="5" value="225" />
+            <label for="control-switch">Switch state</label>${fieldHelp("toggle")}<select id="control-switch"><option value="true">On</option><option value="false">Off</option></select>
             <button id="control-prepare">Prepare proposal</button><button id="control-status">Check proposal status</button>
             <p id="control-info" class="muted">Owner approval takes place on the private dashboard.</p>
+            <p id="control-error" class="action-error" role="alert"></p>
         </details>
         <h3>Temperature history &amp; finish forecast</h3>
-        <label for="history-end">History ending (local time)</label>
+        <label for="history-end">History ending (local time)</label>${fieldHelp("historyEnd")}
         <input id="history-end" type="datetime-local" />
-        <label for="history-hours">Lookback hours (1–168)</label>
+        <label for="history-hours">Lookback hours (1–168)</label>${fieldHelp("historyHours")}
         <input id="history-hours" type="number" min="1" max="168" value="24" />
-        <label for="cook-window">Inferred cook window</label> <select id="cook-window"></select>
-        <label for="forecast-target">Forecast target °F (display only)</label>
+        <label for="cook-window">Inferred cook window</label>${fieldHelp("cookWindow")} <select id="cook-window"></select>
+        <label for="forecast-target">Forecast target °F (display only)</label>${fieldHelp("forecast")}
         <input id="forecast-target" type="number" min="32" max="300" placeholder="Reported target" />
         <div id="cook-analytics"></div>
                 <details><summary>Compare recorded cook windows</summary><div id="cook-comparison" class="history"></div></details>
@@ -320,13 +323,21 @@ export const WIDGET_HTML = `<!doctype html>
     }
 
     /** Serialize browser actions; preserve prior readings and label failures as stale. */
-    async function safeRun(action, label) {
-        if (busy) return;
+    async function safeRun(action, label, control = false) {
+        const alert=byId("control-error");
+        if (busy) {
+            if(control)alert.textContent="Another request is running. Wait for its result, then check proposal status.";
+            return;
+        }
+        if(control)alert.textContent="";
         busy = true;
         byId("state").textContent = label;
         for (const id of ["refresh","history","grill"]) byId(id).disabled = true;
         try { await action(); }
-        catch (error) { byId("state").textContent = error.message || "Read failed."; }
+        catch (error) {
+            byId("state").textContent = error.message || "Read failed. Check connection and refresh status.";
+            if(control)alert.textContent=byId("state").textContent;
+        }
         finally {
             busy = false;
             for (const id of ["refresh","history","grill"]) byId(id).disabled = false;
@@ -386,20 +397,24 @@ export const WIDGET_HTML = `<!doctype html>
     byId("history-hours").onchange=()=>safeRun(readHistory,"Reading historical cook window…");
     /** Prepare only; this iframe has no browser approval or apply path. */
     async function controlPreview(prepare) {
-        if(!activeGrill)throw Error("Select a grill.");
+        if(!activeGrill)throw Error("Select a grill from your connected account first.");
         const args={grill_id:activeGrill};
         if(prepare){
             args.kind=byId("control-kind").value;
             args.value=args.kind==="temperature"?Number(byId("control-temp").value):byId("control-switch").value==="true";
             args.probe_channel=byId("control-probe").value.trim();
+            if(!args.probe_channel)throw Error("Enter the exact connected probe channel shown in the probe cards.");
+            if((args.kind==="temperature"||args.kind==="keep_warm"&&!args.value)&&!byId("control-temp").value)
+                throw Error("Enter the setpoint or expected resume temperature (165–350°F in 5°F steps).");
             if(byId("control-model").value)args.confirmed_model=byId("control-model").value;
             if(args.kind==="keep_warm"&&!args.value)args.resume_f=Number(byId("control-temp").value);
         }
         const r=await serverTool(prepare?"prepare_grill_adjustment":"get_grill_adjustment",args);
         byId("control-info").textContent=(r.enabled?"Trial enabled":"Trial disabled")+" · "+(r.plan?r.plan.status+": "+r.plan.requested.kind+" → "+r.plan.requested.value:r.note??"No pending proposal.")+" Review on your private dashboard.";
+        if(!r.enabled)byId("control-error").textContent="Trial runtime disabled. Ask the integration owner to enable a specific onsite trial; preparing a proposal alone cannot authorize a physical write.";
     }
-    byId("control-prepare").onclick=()=>safeRun(()=>controlPreview(true),"Preparing exact proposal without a write…");
-    byId("control-status").onclick=()=>safeRun(()=>controlPreview(false),"Reading proposal status…");
+    byId("control-prepare").onclick=()=>safeRun(()=>controlPreview(true),"Preparing exact proposal without a write…",true);
+    byId("control-status").onclick=()=>safeRun(()=>controlPreview(false),"Reading proposal status…",true);
     byId("pin").onclick = () => display("pip");
     byId("inline").onclick = () => display("inline");
     byId("refresh").onclick = () => safeRun(readLive,"Waiting for fresh WiFIRE telemetry…");

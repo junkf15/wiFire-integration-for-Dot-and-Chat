@@ -127,3 +127,11 @@ Neither mocks nor an HTTP acknowledgement prove automatic hardware behavior.
 Run actual temperature-only controller trial separately with owner onsite,
 verify cloud scheduler cadence and independent read-back; separately exercise
 native switches before enabling their acceptance flags.
+
+## Planning and authorization feedback
+
+The private dashboard exposes a local alert, exact immutable preview (including
+model, probe, switch permissions), and a readiness message for disabled buttons.
+Use the adjacent i disclosures for field ranges. Editing plan inputs invalidates
+local consent; prepare again. Failed actions require checking current status and
+native state before authorizing or stepping. See [dashboard troubleshooting](DASHBOARD_HELP.md).

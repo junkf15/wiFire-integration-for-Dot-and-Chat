@@ -151,3 +151,7 @@ owner/grill/session ID, state, last expected native settings fingerprint,
 queued explicit owner direction, atomic checkpoint time and latest result.
 No credential data. Individual writes continue using control_plans audit
 (owner/grill and internal session binding). Stop/expiry does not shut down.
+
+Field help, browser readiness and sanitized validation messages do not modify
+the stored schema. Existing cook/adjustment result messages remain authoritative
+recorded outcomes; UI alerts are transient presentation only.

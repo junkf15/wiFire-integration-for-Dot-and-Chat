@@ -126,3 +126,30 @@ test("Acknowledged but initially stale readback is reconciled later without rese
     assert.equal(second.session.status,"active");assert.equal(second.session.expected.setpoint_f,235);
     assert.match(second.session.result.message,/Delayed/);assert.equal(f.sent.length,1);
 });
+
+test("Cook preparation explains specific field and live-state refusals without writes",async()=>{
+    const cases=[
+        [{min_f:166},/minimum.*5°F steps/],
+        [{max_f:351},/maximum.*165–350/],
+        [{min_f:300,max_f:200},/minimum exceeds maximum/],
+        [{finish_at:"invalid"},/completion.*future/],
+        [{expires_at:new Date(start+hour).toISOString()},/at or after/],
+        [{mode:"probe",probe_channel:"p0",target_f:120},/Probe target.*145–205/],
+        [{prefer_smoke:true},/requires Allow Super Smoke/],
+        [{allow_warm:true,min_f:185},/minimum of 165/],
+    ];
+    for(const [patch,pattern] of cases)assert.throws(()=>parseCookSpec({...params,...patch},start),pattern);
+    const f=fixture();
+    for(const [patch,pattern] of [
+        [{connected:false},/not connected/],
+        [{mode:"Idle"},/not in Manual Cook/],
+        [{reported_units:"C"},/Fahrenheit/],
+        [{grill_f:100},/65°F/],
+        [{pellets_pct:15},/15%/],
+        [{setpoint_f:325,grill_f:325},/outside the requested cook range/],
+    ]){
+        f.deps.readFresh=async()=>({snapshot:{...state(start),...patch}});
+        await assert.rejects(f.call("prepare",params),pattern);
+    }
+    assert.equal(f.sent.length,0);
+});

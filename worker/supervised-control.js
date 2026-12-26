@@ -42,13 +42,13 @@ export function parseAdjustment(args,timedSession=false) {
     if (typeof grill_id !== "string" || !/^[\w.-]{1,128}$/.test(grill_id))
         throw new ControlRefusal("Choose a grill from the account inventory.");
     if (!timedSession && (typeof probe_channel !== "string" || !probe_channel || probe_channel.length > 100))
-        throw new ControlRefusal("Select a connected probe explicitly.");
-    try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment."); }
+        throw new ControlRefusal("Select a connected probe explicitly. Enter the exact channel from live probe cards (1–100 characters).");
+    try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment. Choose Temperature (165–350°F in 5°F steps), or Super Smoke/Keep Warm with On or Off."); }
     if (kind === "keep_warm" && value === false &&
         (!Number.isInteger(resume_f) || resume_f < 165 || resume_f > 350 || resume_f % 5 !== 0))
-        throw new ControlRefusal("Confirm the expected native cooking temperature before resuming from Keep Warm.");
+        throw new ControlRefusal("Confirm the expected native cooking temperature before resuming from Keep Warm: 165–350°F in 5°F steps, matching the native resume setting.");
     if(confirmed_model!==undefined&&confirmed_model!==null&&!knownGrillModel(confirmed_model))
-        throw new ControlRefusal("Confirmed model is not in the manufacturer-verified trial catalog.");
+        throw new ControlRefusal("Confirmed model is not in the manufacturer-verified trial catalog. Use a recognized account model or confirm Ironwood XL only if that is the exact native model.");
     return {grill_id, kind, value, probe_channel:timedSession?null:probe_channel, timed_only:timedSession, resume_f:kind==="keep_warm"&&!value?resume_f:null,
         confirmed_model:knownGrillModel(confirmed_model)?.model??null};
 }
@@ -69,19 +69,19 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
         !fresh(snapshot.grill_f) || !fresh(snapshot.setpoint_f) ||
         obs.reported_fault !== false || !["device","device_and_manufacturer","manufacturer_inventory_model","manufacturer_owner_confirmed_model"].includes(obs.limit_source) || !fresh(obs.min_f) || !fresh(obs.max_f) ||
         obs.min_f >= obs.max_f || obs.min_f > snapshot.setpoint_f || obs.max_f < snapshot.setpoint_f)
-        throw new ControlRefusal("Manual cook, fresh device clock, Fahrenheit, plausible actual/setpoint and trustworthy device or manufacturer-verified model limits are required.");
+        throw new ControlRefusal("Manual cook, fresh device clock, Fahrenheit, plausible actual/setpoint and trustworthy device or manufacturer-verified model limits are required. Check native manual mode, units, fault alerts and exact supported model; read live temperatures again.");
     // In addition to native limits, this first trial is limited to 165–350°F,
     // with ≤25°F per temperature change and no known low hopper or major swing.
     if (snapshot.setpoint_f < 165 || snapshot.setpoint_f > 350 ||
         Math.abs(snapshot.grill_f-snapshot.setpoint_f) > 65 ||
         (fresh(snapshot.pellets_pct) && snapshot.pellets_pct <= 15))
-        throw new ControlRefusal("Grill state is outside the supervised trial envelope.");
+        throw new ControlRefusal("Grill state is outside the supervised trial envelope. Check setpoint 165–350°F, actual chamber within 65°F, and known pellet level above 15%; correct onsite and refresh.");
     const probe = (snapshot.probes ?? []).find(p=>p.channel===plan.probe_channel);
     if (!plan.timed_only && (!probe?.connected || !fresh(probe.temperature_f) || probe.temperature_f < 32 ||
         probe.temperature_f > 250))
-        throw new ControlRefusal("The selected probe must be connected and plausible.");
+        throw new ControlRefusal("The selected probe must be connected and plausible (32–250°F). Check the exact probe channel and seating in the native controller.");
     if (typeof flags.super_smoke !== "boolean" || typeof flags.keep_warm !== "boolean")
-        throw new ControlRefusal("Smoke and Keep Warm indicators must both be confirmed by telemetry.");
+        throw new ControlRefusal("Smoke and Keep Warm indicators must both be confirmed by telemetry. Check native settings and refresh live readings.");
     // Any intervening native adjustment invalidates the prepared plan.
     if (baseline && (snapshot.setpoint_f !== baseline.setpoint_f ||
         flags.super_smoke !== baseline.reported_settings.super_smoke ||
@@ -92,7 +92,7 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
     if (plan.kind === "temperature") {
         if (flags.keep_warm || plan.value < obs.min_f || plan.value > obs.max_f ||
             Math.abs(plan.value-snapshot.setpoint_f)>25)
-            throw new ControlRefusal("Temperature must be within device limits, within 25°F of current setpoint and Keep Warm off.");
+            throw new ControlRefusal("Temperature must be within device limits, within 25°F of current setpoint and Keep Warm off. Choose a smaller adjustment or use the native controller to resume first.");
         if (flags.super_smoke && (plan.value < 185 || plan.value > 225))
             throw new ControlRefusal("Turn Super Smoke off before leaving the conservative 185–225°F band.");
     } else if (plan.kind === "super_smoke" && plan.value) {
@@ -228,7 +228,7 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
         await env.DB.prepare("UPDATE control_plans SET status='acknowledged' WHERE user_id=? AND grill_id=? AND plan_id=? AND status IN ('uncertain','executing')").bind(owner,id,row.plan_id).run();
         return publicPlan(await exact(),enabled,now);
     }
-    if(!enabled)throw new ControlRefusal("Supervised hardware trial disabled. Owner must separately enable a verified trial.");
+    if(!enabled)throw new ControlRefusal("Supervised hardware trial disabled. Ask the integration owner to enable a specific verified onsite trial; check proposal status again before applying.");
     if(row.expires_ms<=now)throw new ControlRefusal("Proposal expired. Prepare a new one.");
     if(action==="approve"){
         const plan=JSON.parse(row.proposal);
@@ -253,7 +253,7 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
     // execution is unresolved or any attempt was within the dwell period.
     const claimed=await env.DB.prepare("UPDATE control_plans SET status='executing',attempt_ms=? WHERE user_id=? AND grill_id=? AND plan_id=? AND status='approved' AND expires_ms>? AND NOT EXISTS (SELECT 1 FROM control_plans p WHERE p.user_id=? AND p.grill_id=? AND p.plan_id<>? AND (p.status IN ('executing','uncertain') OR p.attempt_ms>?))")
         .bind(now,owner,id,row.plan_id,now,owner,id,row.plan_id,now-DWELL_MS).run();
-    if(claimed.meta?.changes!==1)throw new ControlRefusal("Another adjustment, unresolved outcome or minimum dwell blocks this request.");
+    if(claimed.meta?.changes!==1)throw new ControlRefusal("Another adjustment, unresolved outcome or minimum dwell blocks this request. Wait at least two minutes and check proposal/native status; never resend an uncertain command.");
     let status,result,mayHaveSent=false,acknowledged=false,preflight=null;
     try {
         const {snapshot,auth}=await deps.readFresh(id,plan.confirmed_model);

@@ -1,0 +1,81 @@
+# Dashboard help and troubleshooting
+
+Every editable dashboard field has a nearby circular **i**. Tap it on a
+phone, or focus the disclosure with Tab and open with Enter/Space. It
+opens ordinary readable text, not a hover-only tooltip. The widget has
+the same help for the fields it exposes; cook activation remains on the
+private dashboard. The disclosed ranges describe integration constraints,
+not proof of food safety or supported limits for every Traeger model.
+
+## Finite cook: inputs and constraints
+
+| Entry | What to enter |
+| --- | --- |
+| Grill | One from your connected inventory |
+| Confirmed model | Recognized account model, or Ironwood XL only if verified onsite |
+| Mode | Probe guided or Timed recipe |
+| Probe channel | Exact connected channel (1–100 characters), reading 32–250°F; required only in probe mode |
+| Probe target | 145–205°F, recipe appropriate; not a chamber setting |
+| Timed recipe setpoint | 165–350°F, multiples of 5, within envelope and native limits |
+| Finish | Future local date/time before rest |
+| Authorization ends | Local date/time at or after finish, no more than six hours from now |
+| Min/max | 165–350°F, multiples of 5, min ≤ max; include native current setpoint and timed recipe setpoint |
+| Allow Super Smoke | Optional; separate hardware acceptance required, 185–225°F conservative range |
+| Prefer Super Smoke | Only when Allow Super Smoke is checked |
+| Allow Keep Warm | Optional; separate hardware acceptance and min 165°F; explicit independently verified holding/resume direction |
+| Consent | Review exact server plan and check onsite confirmation once |
+
+Prepare makes a draft, not a physical change. The preview includes probe
+or timed recipe, confirmed model, range, finish, expiry and switch
+permissions. Editing plan inputs requires a new draft. Authorization is
+enabled only when a valid draft, enabled runtime and checked consent
+exist. Stop prevents future automatic writes but does not shut down the
+grill. The owner must be onsite. Independent thermometer verification and
+native alerts remain required.
+
+## What went wrong? What should I do?
+
+Errors appear next to the cook/proposal actions (screen-reader alert) and
+in the page status. A persistent readiness explanation tells you why a
+button is disabled. Check current cook plan/proposal status to recover
+after a failed request. Never blindly retry an uncertain adjustment.
+
+| Visible issue | Remedy |
+| --- | --- |
+| Missing or invalid input | Open the nearby i; correct that exact field and prepare again |
+| Current setpoint outside envelope | Check current native setpoint; use a safe range including it |
+| Mode not Manual Cook / units not F | Start locally, verify native mode and units; never remote ignite |
+| Unknown/stale device reading | Verify WiFIRE connection, check native controller, refresh live |
+| Device limits unknown | Verify exact model; choose a supported fallback only if correct |
+| Chamber far from setpoint, fault, or low pellets | Inspect and resolve onsite; allow stabilization and refresh |
+| Probe unavailable | Verify exact channel/connection; intentionally prepare a timed plan if no probe |
+| Unverified switch | Uncheck feature and preference, or arrange separate onsite hardware acceptance |
+| Runtime disabled | Ask the integration owner to enable this particular finite cook or trial; refresh status. Code merge or draft preparation does not enable writes |
+| Checkbox not checked | Review exact server preview, then check the onsite confirmation |
+| Inputs changed or authorization expired | Prepare a new plan, review again |
+| Native settings changed | Use native app, prepare again; no silent override |
+| Prior adjustment uncertain / in progress | Verify native state and status, reconcile or acknowledge only when appropriate; no resend |
+| Network, sign-in, service error | Check connection/sign-in and current plan/proposal status; verify native state before attempting another write |
+| Checkpoint paused / expired | Read its recorded reason; check native controller before authorizing a new cook |
+
+The single-adjustment proposal needs a confirmed connected probe, a
+specific setting, 165–350°F in 5°F steps (temperature within 25°F of
+current setpoint) or On/Off; Keep Warm OFF requires known resume
+temperature. Five-minute proposal expiry and native state gates still
+apply. Existing approvals cannot bypass the runtime or write restrictions.
+
+History: blank end means now; 1–168 hours; inferred cook window; optional
+32–300°F forecast target is display-only. Weather: both latitude
+(−90 to 90) and longitude (−180 to 180) required to enable optional
+modeled weather, rounded to 0.1°. Historical observations are never
+presented as live readings.
+
+## Implementation and verification
+
+Shared static field guidance lives in `worker/dashboard-help.js`.
+Server refusals are sanitized fixed-text reasons with a remedy, never
+raw provider exceptions or credentials. Browser transport and parse
+failures get a recovery message. No schema or database migration is
+required. Mock browser tests exercise the actual embedded script and
+server tests exercise finite-cook validation with synthetic samples;
+they do not prove real-device control or a particular phone host.
