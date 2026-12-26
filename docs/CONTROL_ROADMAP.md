@@ -31,7 +31,7 @@ control is available. A source merge is not authorization for a physical action.
 - **Ignition:** no remote ignition capability or plan; physical start remains
   with the operator.
 
-Temperature, Super Smoke and Keep Warm have gated typed trial proposals. Probe/timer, shutdown and automatic control remain future-only; no arbitrary raw command tool.
+Temperature, Super Smoke and Keep Warm have gated typed trial proposals. Probe/timer writes, shutdown, unbounded control remain unavailable. Finite slow supervised sessions are implemented but disabled by default, pending hardware and scheduler acceptance. See [cook sessions](COOK_SESSION.md).
 
 ## Command interface requirements for future per-cook autonomy
 

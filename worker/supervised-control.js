@@ -37,11 +37,11 @@ export function controlObservation(raw, receipt, inventoryModel = null, confirme
  * for Keep Warm off an explicitly confirmed native resume target.
  * Output: immutable normalized local proposal. No external calls.
  */
-export function parseAdjustment(args) {
+export function parseAdjustment(args,timedSession=false) {
     const {grill_id, kind, value, probe_channel, resume_f, confirmed_model} = args;
     if (typeof grill_id !== "string" || !/^[\w.-]{1,128}$/.test(grill_id))
         throw new ControlRefusal("Choose a grill from the account inventory.");
-    if (typeof probe_channel !== "string" || !probe_channel || probe_channel.length > 100)
+    if (!timedSession && (typeof probe_channel !== "string" || !probe_channel || probe_channel.length > 100))
         throw new ControlRefusal("Select a connected probe explicitly.");
     try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment."); }
     if (kind === "keep_warm" && value === false &&
@@ -49,7 +49,7 @@ export function parseAdjustment(args) {
         throw new ControlRefusal("Confirm the expected native cooking temperature before resuming from Keep Warm.");
     if(confirmed_model!==undefined&&confirmed_model!==null&&!knownGrillModel(confirmed_model))
         throw new ControlRefusal("Confirmed model is not in the manufacturer-verified trial catalog.");
-    return {grill_id, kind, value, probe_channel, resume_f:kind==="keep_warm"&&!value?resume_f:null,
+    return {grill_id, kind, value, probe_channel:timedSession?null:probe_channel, timed_only:timedSession, resume_f:kind==="keep_warm"&&!value?resume_f:null,
         confirmed_model:knownGrillModel(confirmed_model)?.model??null};
 }
 
@@ -77,8 +77,8 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
         (fresh(snapshot.pellets_pct) && snapshot.pellets_pct <= 15))
         throw new ControlRefusal("Grill state is outside the supervised trial envelope.");
     const probe = (snapshot.probes ?? []).find(p=>p.channel===plan.probe_channel);
-    if (!probe?.connected || !fresh(probe.temperature_f) || probe.temperature_f < 32 ||
-        probe.temperature_f > 250)
+    if (!plan.timed_only && (!probe?.connected || !fresh(probe.temperature_f) || probe.temperature_f < 32 ||
+        probe.temperature_f > 250))
         throw new ControlRefusal("The selected probe must be connected and plausible.");
     if (typeof flags.super_smoke !== "boolean" || typeof flags.keep_warm !== "boolean")
         throw new ControlRefusal("Smoke and Keep Warm indicators must both be confirmed by telemetry.");
@@ -156,7 +156,8 @@ function publicPlan(row, enabled, now) {
  * All DB operations bind the gateway owner and grill; plan data is immutable.
  */
 export async function controlAction(action, args, owner, env, deps, browserApproval = false) {
-    const enabled = env.WIFIRE_SUPERVISED_CONTROL === "enabled";
+    const sessionAuthority=typeof deps.authorizeSession==="function"&&typeof deps.sessionId==="string";
+    const enabled = sessionAuthority?env.WIFIRE_SESSION_CONTROL==="enabled":env.WIFIRE_SUPERVISED_CONTROL === "enabled";
     const now=deps.now?.()??Date.now();
     const id=args.grill_id;
     if (!owner || typeof id!=="string" || !/^[\w.-]{1,128}$/.test(id))
@@ -165,8 +166,13 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
     const latest = () => env.DB.prepare("SELECT * FROM control_plans WHERE user_id=? AND grill_id=? ORDER BY created_ms DESC LIMIT 1").bind(owner,id).first();
     const exact = () => env.DB.prepare("SELECT * FROM control_plans WHERE user_id=? AND grill_id=? AND plan_id=?").bind(owner,id,args.plan_id).first();
     if (action==="status") return publicPlan(await latest(),enabled,now);
+    if(!sessionAuthority && env.WIFIRE_SESSION_CONTROL==="enabled" && ["prepare","approve","apply"].includes(action)){
+        const active=await env.DB.prepare("SELECT 1 FROM cook_sessions WHERE user_id=? AND grill_id=? AND status='active' AND expires_ms>?").bind(owner,id,now).first();
+        if(active)throw new ControlRefusal("Stop the active cook session before a separate one-shot trial.");
+    }
     if (action==="prepare") {
-        const plan=parseAdjustment(args);
+        const plan=parseAdjustment(args,sessionAuthority&&deps.timedMode===true);
+        if(sessionAuthority)plan.session_id=deps.sessionId;
         const previous=await latest();
         if (previous && ["executing","uncertain"].includes(previous.status))
             throw new ControlRefusal("Prior adjustment outcome is uncertain or in progress. Check native controller before clearing.");
@@ -199,6 +205,22 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
         await env.DB.prepare("UPDATE control_plans SET status='cancelled' WHERE user_id=? AND grill_id=? AND plan_id=? AND status IN ('pending','approved')").bind(owner,id,row.plan_id).run();
         return publicPlan(await exact(),enabled,now);
     }
+    if(action==="reconcile"){
+        // A delayed independent observation can resolve an acknowledged
+        // write without retry. Unknown transport outcome stays uncertain.
+        const prior=row.result?JSON.parse(row.result):null;
+        if(row.status!=="uncertain"||!fresh(row.attempt_ms)||now-row.attempt_ms>45*60000||!(prior?.acknowledged===true||prior?.message?.startsWith("Write acknowledgement received")))
+            return publicPlan(row,enabled,now);
+        const plan=JSON.parse(row.proposal), before=prior.preflight??JSON.parse(row.baseline);
+        const {snapshot:after}=await deps.readFresh(id,plan.confirmed_model);
+        if(Date.parse(after.received_at)>Date.parse(prior.observed?.received_at??before.received_at)&&
+            verifiedReadback(plan,before,after,deps.now?.()??Date.now())){
+            const reconciled={received_at:after.received_at,setpoint_f:after.setpoint_f,reported_settings:after.reported_settings};
+            await env.DB.prepare("UPDATE control_plans SET status='verified',result=? WHERE user_id=? AND grill_id=? AND plan_id=? AND status='uncertain'")
+                .bind(JSON.stringify({...prior,reconciled,message:"Delayed fresh read-back matches acknowledged request. No command resent."}),owner,id,row.plan_id).run();
+        }
+        return publicPlan(await exact(),enabled,deps.now?.()??Date.now());
+    }
     if(action==="acknowledge"){
         if(!browserApproval || args.onsite!==true || args.native_checked!==true ||
             !(row.status==="uncertain" || (row.status==="executing" && now>row.expires_ms+60000)))
@@ -209,10 +231,13 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
     if(!enabled)throw new ControlRefusal("Supervised hardware trial disabled. Owner must separately enable a verified trial.");
     if(row.expires_ms<=now)throw new ControlRefusal("Proposal expired. Prepare a new one.");
     if(action==="approve"){
-        // Browser-only path. A prior chat/tool call cannot impersonate the
-        // native confirmation button. No physical action at approval time.
-        if(!browserApproval || args.onsite!==true || args.native_checked!==true ||
-            args.exact_change!==true || row.status!=="pending")
+        const plan=JSON.parse(row.proposal);
+        const delegated=sessionAuthority&&plan.session_id===deps.sessionId;
+        if(delegated)await deps.authorizeSession(plan,null);
+        // Direct proposals require the browser confirmation; session-owned
+        // proposals can only be approved by the server's finite session guard.
+        if(row.status!=="pending" || (!delegated&&(plan.session_id||!browserApproval || args.onsite!==true || args.native_checked!==true ||
+            args.exact_change!==true)))
             throw new ControlRefusal("Owner must review exact change onsite and confirm native support in private dashboard.");
         const updated=await env.DB.prepare("UPDATE control_plans SET status='approved' WHERE user_id=? AND grill_id=? AND plan_id=? AND status='pending' AND expires_ms>?").bind(owner,id,row.plan_id,now).run();
         if(updated.meta?.changes!==1)throw new ControlRefusal("Proposal no longer pending.");
@@ -220,12 +245,16 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
     }
     if(action!=="apply" || row.status!=="approved")throw new ControlRefusal("Exact, unexpired owner-approved proposal required.");
     const plan=JSON.parse(row.proposal), baseline=JSON.parse(row.baseline);
+    if(plan.session_id){
+        if(!sessionAuthority||plan.session_id!==deps.sessionId)throw new ControlRefusal("Session plan cannot be applied outside its authorized session.");
+        await deps.authorizeSession(plan,null);
+    }else if(sessionAuthority)throw new ControlRefusal("Separate one-shot plan not authorized by cook session.");
     // Claim a single-use lock before any physical action. Deny if any earlier
     // execution is unresolved or any attempt was within the dwell period.
     const claimed=await env.DB.prepare("UPDATE control_plans SET status='executing',attempt_ms=? WHERE user_id=? AND grill_id=? AND plan_id=? AND status='approved' AND expires_ms>? AND NOT EXISTS (SELECT 1 FROM control_plans p WHERE p.user_id=? AND p.grill_id=? AND p.plan_id<>? AND (p.status IN ('executing','uncertain') OR p.attempt_ms>?))")
         .bind(now,owner,id,row.plan_id,now,owner,id,row.plan_id,now-DWELL_MS).run();
     if(claimed.meta?.changes!==1)throw new ControlRefusal("Another adjustment, unresolved outcome or minimum dwell blocks this request.");
-    let status,result,mayHaveSent=false;
+    let status,result,mayHaveSent=false,acknowledged=false,preflight=null;
     try {
         const {snapshot,auth}=await deps.readFresh(id,plan.confirmed_model);
         const checkNow=deps.now?.()??Date.now();
@@ -233,15 +262,17 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
             throw new ControlRefusal("Proposal expired or setting already changed. No command sent.");
         // An attempt logged before the actual post protects against ambiguous
         // timeouts. No automatic retry regardless of provider response.
-        mayHaveSent=true;
+        if(plan.session_id)await deps.authorizeSession(plan,snapshot);
+        preflight=snapshot; mayHaveSent=true;
         await (deps.submit??submitAdjustment)(id,auth.idToken,plan.kind,plan.value);
+        acknowledged=true;
         const {snapshot:after}=await deps.readFresh(id,plan.confirmed_model);
         status=verifiedReadback(plan,snapshot,after,deps.now?.()??Date.now())?"verified":"uncertain";
-        result={message:status==="verified"?"Requested setting independently reported after the write. Check native controller.":"Write acknowledgement received, but matching fresh read-back not confirmed. Check native controller; no retry.",
+        result={acknowledged:true,preflight:snapshot,message:status==="verified"?"Requested setting independently reported after the write. Check native controller.":"Write acknowledgement received, but matching fresh read-back not confirmed. Check native controller; no retry.",
             observed:{received_at:after.received_at,setpoint_f:after.setpoint_f,reported_settings:after.reported_settings}};
     }catch{
         status=mayHaveSent?"uncertain":"rejected";
-        result={message:mayHaveSent?"Write outcome uncertain. Check native controller onsite; no retry.":"Preflight failed; no device command sent. Prepare a new proposal after checking native controller."};
+        result={acknowledged,preflight,message:mayHaveSent?"Write outcome uncertain. Check native controller onsite; no retry.":"Preflight failed; no device command sent. Prepare a new proposal after checking native controller."};
     }
     await env.DB.prepare("UPDATE control_plans SET status=?,result=? WHERE user_id=? AND grill_id=? AND plan_id=? AND status='executing'")
         .bind(status,JSON.stringify(result),owner,id,row.plan_id).run();

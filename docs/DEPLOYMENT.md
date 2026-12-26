@@ -92,3 +92,9 @@ encrypted tokens, history and owner-only audience. Leave
 separate specific real-hardware trial decision, never implied by source merge.
 Verify passive live readings and indicators first. No commands in a deployment
 smoke test. See [supervised controls](SUPERVISED_CONTROLS.md).
+
+Cook session release applies additive ordered migration 0003. Do not enable
+WIFIRE_SESSION_CONTROL or hardware verification flags during default deployment.
+Existing monitoring continues. Confirm temperature-only session and independent
+read-back/owner still onsite before separate runtime authorization. Keep
+Super Smoke and Keep Warm acceptance flags disabled until separately verified.

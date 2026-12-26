@@ -252,6 +252,7 @@ test("disconnect deletes only the authenticated owner's connection", async () =>
     assert.deepEqual(calls, [
         { sql: "DELETE FROM connections WHERE user_id=?", owner: "fixture-owner" },
         { sql: "UPDATE control_plans SET status='cancelled' WHERE user_id=? AND status IN ('pending','approved')", owner: "fixture-owner" },
+        {sql: "UPDATE cook_sessions SET status='stopped' WHERE user_id=? AND status IN ('draft','active')",owner:"fixture-owner"},
     ]);
     assert.equal((await res.json()).connected, false);
 });

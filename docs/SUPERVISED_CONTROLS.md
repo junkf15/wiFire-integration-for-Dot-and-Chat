@@ -140,3 +140,8 @@ probe, runtime gate, exact browser authorization, atomic claim, dwell and
 readback remain unchanged. This resolves missing/zero metadata without
 asserting a nonexistent device-reported range. A model profile is not
 evidence of successful physical write.
+
+The one-shot browser now uses a single combined exact-change acknowledgement,
+and a combined authorize-and-apply action is available. A distinct bounded
+cook authorization is in [cook sessions](COOK_SESSION.md); don't confuse
+session approval with unlimited controller authority or real-time monitoring.

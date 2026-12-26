@@ -37,7 +37,7 @@ test("Every dashboard action requires authenticated same-origin identity before 
             throw Error("Unauthorized browser must not access database");
         },
     };
-    for (const path of ["/grills", "/snapshot", "/history", "/weather-config", "/supervised-control"]) {
+    for (const path of ["/grills", "/snapshot", "/history", "/weather-config", "/supervised-control", "/cook-session"]) {
         assert.equal((await worker.fetch(request(path, {}, {}), env)).status, 401);
         assert.equal(
             (
@@ -159,6 +159,10 @@ async function browserFixture({
                 );
             case "/grills":
                 return new Response(JSON.stringify({ grills }));
+            case "/cook-session":
+                return new Response(JSON.stringify({enabled:false,session:null}));
+            case "/supervised-control":
+                return new Response(JSON.stringify({enabled:false,plan:null}));
             case "/history":
                 return new Response(JSON.stringify({ samples: stored }));
             case "/snapshot":
@@ -209,7 +213,7 @@ test("Saved connection opens dashboard with historical sample and no automatic l
     assert.match(el("sample-label").textContent, /Most recent stored sample/);
     assert.deepEqual(
         calls.map((call) => call.path),
-        ["/status", "/grills", "/history"],
+        ["/status", "/grills", "/history", "/cook-session", "/supervised-control"],
     );
 });
 

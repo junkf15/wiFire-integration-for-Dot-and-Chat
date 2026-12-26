@@ -123,3 +123,8 @@ runtime flag, browser-only approval, clock, limits, active state and probe,
 native override, expiry, revoke, atomic claim, minimum dwell and uncertain
 result no-retry lock. No real hardware messages. Test separately onsite after
 express authorization, as described in [supervised controls](SUPERVISED_CONTROLS.md).
+
+Cook session tests exercise timed no-probe fallback without simulated core
+temperature, one browser approval, runtime gate, native override, lost probe,
+bounded and concurrent checkpoints, missed cadence, unauthorized directions,
+uncertain write then no retry, manual one-shot isolation. See COOK_SESSION.md.
