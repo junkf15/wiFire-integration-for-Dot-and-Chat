@@ -21,17 +21,31 @@ const failure=m=>new ControlRefusal(m);
 export function parseCookSpec(args,now=Date.now()){
     const {grill_id,mode,probe_channel,target_f,finish_at,expires_at,min_f,max_f,timed_setpoint_f,allow_smoke,allow_warm,prefer_smoke,confirmed_model}=args;
     const finish=Date.parse(finish_at),expiry=Date.parse(expires_at);
-    if(!["probe","timed"].includes(mode)||typeof grill_id!=="string"||!grill_id||
-        !temp(min_f)||!temp(max_f)||min_f>max_f|| !Number.isFinite(finish)||!Number.isFinite(expiry)||
-        finish<=now||expiry<finish||expiry>now+MAX_SESSION_MS)
-        throw failure("Choose a valid cook mode, 165–350°F temperature envelope and future finish/expiry (max 6 hours).");
-    if(mode==="probe"&&(typeof probe_channel!=="string"||!probe_channel||probe_channel.length>100||!within(target_f,145,205)))
-        throw failure("Probe mode needs a confirmed probe and owner-selected target of 145–205°F; independently verify recipe food safety.");
+    // Reject one condition at a time with the field, requirement and remedy.
+    // Messages contain only fixed text; no credentials, raw telemetry or exceptions.
+    if(!["probe","timed"].includes(mode)||typeof grill_id!=="string"||!grill_id)
+        throw failure("Choose a grill and Cook mode: Probe guided or Timed recipe.");
+    if(!temp(min_f))throw failure("Allowed minimum must be 165–350°F in 5°F steps. Enter a valid minimum.");
+    if(!temp(max_f))throw failure("Allowed maximum must be 165–350°F in 5°F steps. Enter a valid maximum.");
+    if(min_f>max_f)throw failure("Allowed minimum exceeds maximum. Lower the minimum or raise the maximum.");
+    if(!Number.isFinite(finish)||finish<=now)
+        throw failure("Desired cook completion must be a valid future date/time before resting.");
+    if(!Number.isFinite(expiry)||expiry<finish||expiry>now+MAX_SESSION_MS)
+        throw failure("Authorization ends must be at or after the desired finish and within 6 hours from now. Choose a shorter authorization.");
+    if(mode==="probe"&&(typeof probe_channel!=="string"||!probe_channel||probe_channel.length>100))
+        throw failure("Probe mode needs a confirmed probe channel (1–100 characters). Enter the exact connected channel from the probe cards, or select Timed recipe if no probe is available.");
+    if(mode==="probe"&&!within(target_f,145,205))
+        throw failure("Probe target must be 145–205°F. Enter a recipe-appropriate target and independently verify food safety.");
     if(mode==="timed"&&(!temp(timed_setpoint_f)||!within(timed_setpoint_f,min_f,max_f)))
-        throw failure("Timed mode requires an explicitly approved recipe chamber setpoint within the envelope.");
-    if(typeof allow_smoke!=="boolean"||typeof allow_warm!=="boolean"||typeof prefer_smoke!=="boolean"|| (prefer_smoke&&!allow_smoke)||(allow_warm&&min_f>165))
-        throw failure("Explicit mode permissions required.");
-    if(confirmed_model!==undefined&&confirmed_model!==null&&confirmed_model!=="Ironwood XL")throw failure("Choose a supported exact confirmed model.");
+        throw failure("Timed mode requires a recipe setpoint of 165–350°F in 5°F steps, within the allowed range. Correct the setpoint or envelope.");
+    if(typeof allow_smoke!=="boolean"||typeof allow_warm!=="boolean"||typeof prefer_smoke!=="boolean")
+        throw failure("Explicit mode permissions required. Set each smoke and warm permission to on or off.");
+    if(prefer_smoke&&!allow_smoke)
+        throw failure("Prefer Super Smoke requires Allow Super Smoke. Uncheck preference or explicitly authorize the verified feature.");
+    if(allow_warm&&min_f>165)
+        throw failure("Keep Warm permission requires Allowed minimum of 165°F. Lower the minimum or uncheck Allow Keep Warm.");
+    if(confirmed_model!==undefined&&confirmed_model!==null&&confirmed_model!=="Ironwood XL")
+        throw failure("Choose a supported exact confirmed model. Use the recognized account model or select Ironwood XL only if verified onsite.");
     return {grill_id,mode,probe_channel:mode==="probe"?probe_channel:null,target_f:mode==="probe"?target_f:null,
         finish_ms:finish,expires_ms:expiry,min_f,max_f,timed_setpoint_f:mode==="timed"?timed_setpoint_f:null,
         allow_smoke,allow_warm,prefer_smoke,confirmed_model:confirmed_model??null};
@@ -51,16 +65,30 @@ const same=(a,b)=>a?.setpoint_f===b?.setpoint_f&&a?.super_smoke===b?.super_smoke
 function verifyLive(spec,s,now){
     const device=Date.parse(s?.control_observation?.device_at),receipt=Date.parse(s?.received_at);
     const obs=s?.control_observation;
-    if(!s?.connected||s.mode!=="Manual Cook"||s.reported_units!=="F"||
-        !within(now-receipt,-1000,30000)||!within(now-device,-10000,120000)||obs?.reported_fault!==false||
-        !Number.isFinite(obs?.min_f)||!Number.isFinite(obs?.max_f)||obs.min_f>=obs.max_f||
-        !within(s.setpoint_f,spec.min_f,spec.max_f)||!within(s.setpoint_f,obs.min_f,obs.max_f)||
-        !within(s.grill_f, s.setpoint_f-65,s.setpoint_f+65)|| (Number.isFinite(s.pellets_pct)&&s.pellets_pct<=15)||
-        typeof s.reported_settings?.super_smoke!=="boolean"||typeof s.reported_settings?.keep_warm!=="boolean")
-        throw failure("Live state is not ready for the authorized cook. Check on-site native controller.");
+    // Keep every original gate, but identify the first failed condition and
+    // tell the owner what to check rather than guessing from historical cards.
+    if(!s?.connected)throw failure("Grill is not connected. Check WiFIRE on the native controller and read live temperatures.");
+    if(s.mode!=="Manual Cook")throw failure("Grill is not in Manual Cook. Start the cook locally and confirm Manual Cook in the native app; remote ignition is not supported.");
+    if(s.reported_units!=="F")throw failure("Grill must report Fahrenheit. Check native temperature units.");
+    if(!within(now-receipt,-1000,30000)||!within(now-device,-10000,120000))
+        throw failure("Fresh device time is unavailable. Check WiFIRE connection and native controller, then read live temperatures again.");
+    if(obs?.reported_fault!==false)throw failure("Grill fault state is not clear. Inspect and resolve any native alerts before preparing another cook.");
+    if(!Number.isFinite(obs?.min_f)||!Number.isFinite(obs?.max_f)||obs.min_f>=obs.max_f)
+        throw failure("Device temperature limits are unknown. Confirm the exact supported model in the dashboard; otherwise use native controls.");
+    if(!within(s.setpoint_f,spec.min_f,spec.max_f))
+        throw failure("Current native setpoint is outside the requested cook range. Choose an envelope that includes the current setpoint, or adjust it safely on the native controller.");
+    if(!within(s.setpoint_f,obs.min_f,obs.max_f))
+        throw failure("Native setpoint is outside effective device limits. Check model and native settings before continuing.");
+    if(!within(s.grill_f,s.setpoint_f-65,s.setpoint_f+65))
+        throw failure("Chamber temperature is unavailable or more than 65°F from the setpoint. Let the grill stabilize and read live again.");
+    if(Number.isFinite(s.pellets_pct)&&s.pellets_pct<=15)
+        throw failure("Pellets are at or below 15%. Refill safely onsite and recheck the native hopper indicator.");
+    if(typeof s.reported_settings?.super_smoke!=="boolean"||typeof s.reported_settings?.keep_warm!=="boolean")
+        throw failure("Super Smoke or Keep Warm telemetry is unknown. Check both native indicators and refresh live readings.");
+
     if(spec.mode==="probe"){
         const probe=(s.probes??[]).find(p=>p.channel===spec.probe_channel);
-        if(!probe?.connected||!within(probe.temperature_f,32,250))throw failure("Approved probe unavailable; cook paused.");
+        if(!probe?.connected||!within(probe.temperature_f,32,250))throw failure("Approved probe unavailable or outside 32–250°F. Check the exact channel and connection on the native controller; prepare a new timed plan only if intentionally cooking without a probe.");
     }
 }
 
@@ -145,9 +173,9 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
             const reconciled=await controlAction("reconcile",{grill_id:id,plan_id:adjustment.plan.id},owner,env,deps);
             if(reconciled.plan?.status!=="verified")throw failure("Prior adjustment uncertain. Check native controller and acknowledge before arming a cook.");
         }else if(adjustment.plan&&["pending","approved","executing"].includes(adjustment.plan.status))
-            throw failure("Clear the separate one-shot proposal first.");
-        if(spec.allow_smoke&&env.WIFIRE_VERIFIED_SUPER_SMOKE!=="yes")throw failure("Super Smoke writes require separately verified hardware acceptance.");
-        if(spec.allow_warm&&env.WIFIRE_VERIFIED_KEEP_WARM!=="yes")throw failure("Keep Warm writes require separately verified hardware acceptance.");
+            throw failure("A separate one-shot proposal is pending or in progress. Check its status and revoke it if safe; verify native state before clearing an uncertain outcome.");
+        if(spec.allow_smoke&&env.WIFIRE_VERIFIED_SUPER_SMOKE!=="yes")throw failure("Super Smoke writes require separately verified hardware acceptance. Uncheck Allow Super Smoke and Prefer Super Smoke, or arrange a separate onsite capability trial.");
+        if(spec.allow_warm&&env.WIFIRE_VERIFIED_KEEP_WARM!=="yes")throw failure("Keep Warm writes require separately verified hardware acceptance. Uncheck Allow Keep Warm or arrange a separate onsite capability trial.");
         const prior=await latest();
         if(prior?.status==="active"&&prior.expires_ms>now)throw failure("Stop the active cook before replacing authorization.");
         await env.DB.prepare("UPDATE cook_sessions SET status='stopped' WHERE user_id=? AND grill_id=? AND status IN ('draft','active')").bind(owner,id).run();
@@ -157,15 +185,15 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
         return result(await latest());
     }
     const row=await exact();
-    if(!row)throw failure("Exact cook session required.");
+    if(!row)throw failure("Exact cook session required. Check current cook plan or prepare a new draft.");
     const spec=JSON.parse(row.spec), expected=JSON.parse(row.expected);
     const update=async(status,message)=>env.DB.prepare("UPDATE cook_sessions SET status=?,result=? WHERE user_id=? AND grill_id=? AND session_id=? AND status IN ('draft','active')").bind(status,JSON.stringify({message}),owner,id,row.session_id).run();
     if(action==="stop"){
         await update("stopped","Owner stopped future writes; native grill remains at last setting.");
         return result(await exact());
     }
-    if(!enabled)throw failure("Session control runtime disabled; no physical write.");
-    if(row.expires_ms<=now)throw failure("Cook authorization expired.");
+    if(!enabled)throw failure("Session control runtime disabled; no physical write. Ask the integration owner to enable this specific onsite cook, then check the current plan again.");
+    if(row.expires_ms<=now)throw failure("Cook authorization expired. Prepare a new future cook plan and review it again.");
     if(action==="activate"){
         if(!browser||args.authorize!==true||row.status!=="draft")throw failure("Owner must authorize the exact finite cook once on the private dashboard.");
         const {snapshot}=await deps.readFresh(id,spec.confirmed_model);
@@ -174,7 +202,7 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
         await env.DB.prepare("UPDATE cook_sessions SET status='active' WHERE user_id=? AND grill_id=? AND session_id=? AND status='draft' AND expires_ms>?").bind(owner,id,row.session_id,now).run();
         return result(await exact());
     }
-    if(row.status!=="active")throw failure("Cook session not active.");
+    if(row.status!=="active")throw failure("Cook session not active. Check its status; prepare and authorize a new plan if appropriate.");
     if(action==="direction"){
         const {kind,value,food_verified,resume_f}=args;
         if(kind==="temperature"&&(!temp(value)||!within(value,spec.min_f,spec.max_f)))throw failure("Direction outside approved range.");

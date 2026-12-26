@@ -107,6 +107,8 @@ test("Browser snapshot without stored connection fails closed, never invents dat
 async function browserFixture({
     configured = true,
     grills = [{ grill_id: "fixture-grill", name: "Fixture grill" }],
+    sessionResponse = () => new Response(JSON.stringify({enabled:false,session:null})),
+    controlResponse = () => new Response(JSON.stringify({enabled:false,plan:null})),
 } = {}) {
     const elements = new Map(),
         calls = [];
@@ -160,9 +162,9 @@ async function browserFixture({
             case "/grills":
                 return new Response(JSON.stringify({ grills }));
             case "/cook-session":
-                return new Response(JSON.stringify({enabled:false,session:null}));
+                return sessionResponse(body);
             case "/supervised-control":
-                return new Response(JSON.stringify({enabled:false,plan:null}));
+                return controlResponse(body);
             case "/history":
                 return new Response(JSON.stringify({ samples: stored }));
             case "/snapshot":
@@ -259,4 +261,82 @@ test("Multiple account grills require selection; disconnect clears view without 
     assert.equal(el("dashboard").hidden, true);
     assert.equal(el("setup").hidden, false);
     assert.equal(el("grill-temp").textContent, "—");
+});
+
+/** Set the draft fields exactly as the owner would, with future local dates. */
+function enterTimedPlan(el) {
+    for (const [field,value] of Object.entries({
+        mode:"timed", timed:"225", min:"165", max:"300",
+        finish:new Date(Date.now()+3600000).toISOString(),
+        expiry:new Date(Date.now()+7200000).toISOString(),
+    })) el("session-"+field).value=value;
+}
+
+test("Mobile dashboard exposes missing fields and server rejection beside cook controls", async () => {
+    const {document,calls}=await browserFixture({
+        sessionResponse:body=>body.action==="prepare"
+            ?new Response(JSON.stringify({error:"Current native setpoint is outside the requested cook range. Choose an envelope that includes it."}),{status:400})
+            :new Response(JSON.stringify({enabled:false,session:null})),
+    });
+    const el=id=>document.getElementById(id);
+    enterTimedPlan(el); el("session-finish").value="";
+    await el("session-prepare").onclick();
+    assert.match(el("session-error").textContent,/desired cook completion/);
+    assert.equal(calls.filter(c=>c.body.action==="prepare").length,0);
+    enterTimedPlan(el);
+    await el("session-prepare").onclick();
+    assert.match(el("session-error").textContent,/outside the requested cook range/);
+    assert.equal(calls.filter(c=>c.body.action==="prepare").length,1);
+    assert.equal(el("session-arm").disabled,true);
+});
+
+test("Disabled runtime and unchecked consent are actionable; a changed draft cannot arm", async () => {
+    let enabled=false, activateCount=0;
+    const spec={mode:"timed",min_f:165,max_f:300,timed_setpoint_f:225,finish_ms:Date.now()+3600000,expires_ms:Date.now()+7200000,allow_smoke:false,allow_warm:false};
+    const {document}=await browserFixture({
+        sessionResponse:body=>{
+            if(body.action==="activate"){
+                activateCount++;
+                return new Response(JSON.stringify({error:"Native settings changed; prepare again."}),{status:400});
+            }
+            return new Response(JSON.stringify({enabled,session:{id:"fixture-session",status:"draft",spec}}));
+        },
+    });
+    const el=id=>document.getElementById(id);
+    assert.match(el("session-readiness").textContent,/runtime is disabled/);
+    assert.equal(el("session-arm").disabled,true);
+    enabled=true;
+    await el("session-check").onclick();
+    assert.match(el("session-readiness").textContent,/checkbox/);
+    el("session-consent").checked=true; el("session-consent").onchange();
+    assert.equal(el("session-arm").disabled,false);
+    await el("session-arm").onclick();
+    assert.match(el("session-error").textContent,/Native settings changed/);
+    el("session-max").onchange();
+    assert.match(el("session-readiness").textContent,/inputs changed/);
+    assert.equal(el("session-arm").disabled,true);
+    await el("session-arm").onclick();
+    assert.equal(activateCount,1);
+});
+
+test("Failed or non-JSON plan status remains visible locally instead of being swallowed", async () => {
+    const {document}=await browserFixture({
+        sessionResponse:()=>new Response("<html>sign in</html>",{status:401}),
+        controlResponse:()=>new Response(JSON.stringify({error:"Proposal database unavailable. Check status."}),{status:400}),
+    });
+    const el=id=>document.getElementById(id);
+    assert.match(el("session-error").textContent,/HTTP 401.*sign-in/);
+    assert.match(el("control-error").textContent,/Proposal database unavailable/);
+});
+
+test("All editable dashboard and widget fields have adjacent accessible help disclosures", async () => {
+    const html=await(await worker.fetch(new Request("https://example.test/"),{})).text();
+    const {WIDGET_HTML}=await import("../worker/chat-widget.js");
+    for(const source of [html,WIDGET_HTML]){
+        const labels=[...source.matchAll(/<label(?: [^>]*)?>[\s\S]*?<\/label>/g)];
+        assert.ok(labels.length>=10);
+        for(const match of labels)assert.match(source.slice(match.index+match[0].length),/^<details class="field-help"><summary aria-label="Help:/,match[0]);
+        assert.match(source,/role="alert"/);
+        assert.match(source,/44px/);
+    }
 });

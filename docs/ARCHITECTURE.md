@@ -159,3 +159,11 @@ conditions via fixed host and rounded coordinates. Failure does not block
 a connected sample. See [cook analytics](COOK_ANALYTICS.md).
 
 Supervised trial proposals and a dedicated fixed control transport are isolated from passive telemetry. Approval and audit state is owner/grill-scoped in migration 0002. See [supervised controls](SUPERVISED_CONTROLS.md).
+
+## UI error boundary and field reference
+
+Both static views share developer-authored disclosure markup in
+`worker/dashboard-help.js`. The private browser keeps local alert/readiness text
+near actions and validates required fields before submitting. Server validation
+remains authoritative and returns sanitized reasons. No additional write path,
+network endpoint or database schema is introduced.

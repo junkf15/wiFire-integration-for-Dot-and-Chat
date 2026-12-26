@@ -14,8 +14,9 @@
         "Actual tools/list is authoritative if contract and deployment disagree. Older stored samples can omit reported_settings.",
         "Older samples omit weather; null weather means not configured or unavailable. No precise coordinates or owner identity in sample payloads.",
         "Only a separate owner-approved runtime trial and exact onsite browser authorization allow a physical adjustment. MCP approval unavailable; no autonomous control.",
-        "Current physical adjustment mappings source-informed and tested with fixtures only; no real-device write has been verified. Keep Warm pauses modeled ETA; Super Smoke changes reset the fit.",
+        "One temperature trial physically verified with delayed readback; switch and automated session hardware acceptance remain pending. Keep Warm pauses modeled ETA; Super Smoke changes reset the fit.",
         "Reported min/max may be missing/zero; effective bounds may come from exact manufacturer-documented Ironwood XL identity, with raw fields retained and positive device bounds always intersected. Conflicting or unknown models fail closed. No generic defaults or broader trial envelope.",
+        "Dashboard i disclosures explain input ranges; local readiness and errors explain disabled runtime, rejected inputs and safe recovery. Success payloads may still report paused, expired, rejected or uncertain outcomes; inspect status and result.",
         "Session activation is private same-origin owner action once; runtime WIFIRE_SESSION_CONTROL separately enabled. No unbounded control; runtime expiry and native supervision mandatory. Timed mode must use owner-approved recipe setpoint and estimate only."
     ],
     "transport": {
@@ -25,7 +26,7 @@
         "advertisedVersion": "2026-07-28",
         "identity": "Verified owner-private Sites gateway. No owner or credential in tool arguments.",
         "successEnvelope": "result.content[0].text contains serialized JSON; isError=false",
-        "failureEnvelope": "result.content[0].text contains sanitized human-readable error; isError=true",
+        "failureEnvelope": "result.content[0].text contains sanitized human-readable reason and recovery guidance; isError=true. Check status/native controller before further control; never blindly retry uncertainty.",
         "protocolErrors": {
             "-32700": "Parse error",
             "-32600": "Invalid request",

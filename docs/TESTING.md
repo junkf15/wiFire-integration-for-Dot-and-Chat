@@ -128,3 +128,11 @@ Cook session tests exercise timed no-probe fallback without simulated core
 temperature, one browser approval, runtime gate, native override, lost probe,
 bounded and concurrent checkpoints, missed cadence, unauthorized directions,
 uncertain write then no retry, manual one-shot isolation. See COOK_SESSION.md.
+
+## Dashboard error/help regression
+
+Synthetic embedded-browser fixtures cover missing dates, invalid inputs, server
+refusals, non-JSON sign-in responses, disabled runtime, consent and edited drafts,
+local error alerts, and keyboard/touch disclosure markup for every editable field.
+Session fixtures cover individual input and live-state refusals with zero writes.
+The actual iOS host and autonomous hardware remain separate acceptance gates.

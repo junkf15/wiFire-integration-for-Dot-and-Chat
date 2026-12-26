@@ -401,3 +401,15 @@ lost probe in probe mode or unresolved state pauses. Never claim doneness from
 a timed recipe. reconcile_grill_adjustment obtains independent delayed actual
 read-back of an acknowledged write, without retry or device command.
 See [cook session](docs/COOK_SESSION.md).
+
+## 12. Actionable refusals and dashboard field help
+
+Cook/session and adjustment refusals remain MCP `isError: true` with a sanitized
+human-readable reason in `content[0].text`; browser 4xx errors remain
+`{"error":"reason and remedy"}`. Report the precise remedy rather than retrying
+blindly. A successful draft with enabled=false is not authorization; explain
+that a separately authorized runtime is required. A successful response can
+contain a paused, expired, rejected or uncertain outcome: inspect status/result,
+not just HTTP success; verify native state and check status before further control.
+The private UI displays these locally; each editable setting has a touch/keyboard
+i disclosure. [Field ranges and troubleshooting](docs/DASHBOARD_HELP.md).

@@ -34,3 +34,10 @@ examples in language-tagged code fences.
 When editing, preserve the distinction between documentation of current behavior
 and proposals. Do not silently turn a commented plan into a real tool. Keep
 source and contract updated in one PR; documentation parity tests detect drift.
+
+## Guide and diagnostic copy
+
+Keep field guidance in `worker/dashboard-help.js` synchronized with the server
+constraints and [dashboard help](DASHBOARD_HELP.md). Use explicit safe messages
+that identify the failed condition and what the owner can do. Never insert
+provider payloads into HTML or enable an action merely to suppress an error.

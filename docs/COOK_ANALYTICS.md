@@ -110,3 +110,7 @@ The same shared JS executes in the webpage, chat widget and analysis tool.
 Real cook forecasts need validation against actual observed target-crossing
 times over multiple cuts, sizes, probe placements and weather conditions.
 Retrospective error metrics and trained ambient corrections are future work.
+
+The history window, inferred cook and display-only forecast target now include
+touch/keyboard i help. These fields do not change physical settings. See
+[dashboard help](DASHBOARD_HELP.md).

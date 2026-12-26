@@ -109,3 +109,10 @@ weather values and timestamps, not coordinates. No grill commands, tokens or
 account metadata are sent to the weather service. Forecast output is advisory.
 
 Supervised trial writes require the separately enabled runtime flag, exact immutable browser-approved proposal, fresh advancing device clock, atomic single-use claim, bounds and independent readback. No arbitrary control or automatic retries. See [supervised controls](SUPERVISED_CONTROLS.md).
+
+## Error disclosure
+
+Readable refusals use fixed sanitized messages; raw provider/DB error bodies,
+credentials and secret values remain private. Client input changes invalidate
+local consent, and failed requests require a status check before additional
+control. These UI cues do not override any server-side authorization or safety gate.

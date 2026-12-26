@@ -98,3 +98,10 @@ WIFIRE_SESSION_CONTROL or hardware verification flags during default deployment.
 Existing monitoring continues. Confirm temperature-only session and independent
 read-back/owner still onsite before separate runtime authorization. Keep
 Super Smoke and Keep Warm acceptance flags disabled until separately verified.
+
+## Cook-plan readiness
+
+A disabled runtime is intentionally visible as a blocking prerequisite, not a
+reason to enable control globally. Only enable a separately authorized onsite
+cook/trial and refresh status. Field help and actionable refusal messages are
+static/code changes and require no new environment variables or migration.

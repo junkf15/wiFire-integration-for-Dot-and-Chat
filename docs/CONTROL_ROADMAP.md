@@ -100,3 +100,9 @@ manual takeover and audit data. Do not implement a write/default mode or
 persistent global authorization before independent dry-run and supervised
 hardware acceptance. The local grill and operator remain the authorities;
 no automation replaces manufacturer safeguards or presence near the grill.
+
+## Dashboard usability
+
+Field-level information disclosures and clear refusal/readiness text improve
+setup without expanding physical control or declaring unverified hardware accepted.
+See [dashboard troubleshooting](DASHBOARD_HELP.md).
