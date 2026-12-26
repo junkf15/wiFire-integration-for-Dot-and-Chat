@@ -9,7 +9,7 @@ const fields = {
     model: ["Confirmed model", "Use the account model when recognized. Select Ironwood XL only if that is the exact model you verified on the native controller; other unknown models cannot use the fallback."],
     mode: ["Cook mode", "Probe guided uses a confirmed connected meat probe and target. Timed recipe uses an approved chamber setpoint without a probe; elapsed time does not prove doneness."],
     probe: ["Probe channel", "Required in probe mode and for single adjustments. Enter the exact channel shown in the probe cards, such as p0 or p1 (1–100 characters). It must be connected and read 32–250°F. Timed mode does not require one."],
-    target: ["Probe target", "145–205°F. Choose a recipe-appropriate safe internal target before resting; independently verify food safety with a thermometer. Not a chamber setting."],
+    target: ["Probe target", "Enter your chosen internal food temperature in °F. USDA guidelines are advisory, not a software restriction. Not a chamber setting."],
     timed: ["Recipe setpoint", "165–350°F in 5°F steps, within the allowed minimum and maximum and effective model limits. Used only in timed mode."],
     finish: ["Desired completion", "Required future date and time in your browser's local timezone. Enter the desired end of heating, before resting, not the serving time."],
     expiry: ["Authorization ends", "Required local date/time, at or after finish and no more than 6 hours from now. Expiry stops future adjustments, not the grill."],
@@ -18,7 +18,7 @@ const fields = {
     smoke: ["Allow Super Smoke", "Optional. Off unless you explicitly permit it and separate hardware acceptance is verified. Conservative supported band 185–225°F; Keep Warm must be off."],
     preferSmoke: ["Prefer Super Smoke", "Optional; requires Allow Super Smoke. The controller prefers it only when the authorized temperature and native settings permit it."],
     warm: ["Allow Keep Warm", "Optional; requires minimum 165°F and separately verified hardware acceptance. Holding requires a direct owner direction after independently verifying cooked food; never a substitute for cooking."],
-    consent: ["Cook authorization", "Review the exact prepared plan, including model, probe or recipe, range, times and switch permissions. Check only when onsite with native alerts and independent doneness verification. One approval per finite cook; runtime must be enabled separately."],
+    consent: ["Cook authorization", "Review the exact prepared plan, including model, probe or recipe, range, times and switch permissions. Tap Authorize once while onsite with native alerts active. A new or edited form is prepared and authorized in the same action."],
     kind: ["Adjustment", "Temperature, Super Smoke or Keep Warm. A single proposal is local; no physical write until exact owner approval and enabled trial."],
     temp: ["Setpoint or resume temperature", "165–350°F in 5°F steps within effective model limits; a single temperature adjustment is limited to 25°F from the current setting. Required also for Keep Warm OFF, where native resume temperature must match."],
     toggle: ["Switch state", "On or Off for Super Smoke or Keep Warm only. Super Smoke ON requires 185–225°F and Keep Warm off. Keep Warm requires Super Smoke off and independently verified cooked/removed food."],
@@ -41,8 +41,13 @@ export function fieldHelp(key) {
 
 /** Shared responsive styles: usable with touch, keyboard, light/dark themes and screen readers. */
 export const HELP_CSS = `
-    .field-help { display:inline-block; vertical-align:middle; margin:0 0 4px 6px; max-width:calc(100% - 12px); }
-    .field-help summary { display:inline-grid; place-items:center; width:44px; height:44px; cursor:pointer; list-style:none; color:inherit; font-weight:700; border:1px solid currentColor; border-radius:50%; font-size:1rem; }
+    .field-help { display:inline-block; vertical-align:middle; margin:0 0 0 3px; max-width:calc(100% - 6px); }
+    /* Small visible circle, larger click area without a large visual border. */
+    .field-help summary { display:inline-grid; position:relative; place-items:center; width:24px; height:24px; cursor:pointer; list-style:none; color:inherit; font-weight:600; font-size:11px; }
+    .field-help summary::before { content:""; position:absolute; width:16px; height:16px; border:1px solid currentColor; border-radius:50%; opacity:.65; pointer-events:none; }
+    .field-help summary::after { content:""; position:absolute; inset:-4px; }
+    label:has(+ .field-help) { display:inline; }
+    .field-help + input:not([type="checkbox"]), .field-help + select { display:block; }
     .field-help summary::-webkit-details-marker { display:none; }
     .field-help summary:focus-visible { outline:3px solid #bc6a36; outline-offset:2px; }
     .field-help p { max-width:44rem; margin:4px 0 8px; font-size:.9rem; font-weight:400; line-height:1.45; }

@@ -41,3 +41,7 @@ Keep field guidance in `worker/dashboard-help.js` synchronized with the server
 constraints and [dashboard help](DASHBOARD_HELP.md). Use explicit safe messages
 that identify the failed condition and what the owner can do. Never insert
 provider payloads into HTML or enable an action merely to suppress an error.
+
+Keep the help circle compact and keyboard/touch accessible. Food temperature
+targets are cook-provided numeric values; never introduce USDA recipe limits
+into UI attributes, MCP schema or server validation.

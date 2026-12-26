@@ -167,3 +167,8 @@ Both static views share developer-authored disclosure markup in
 near actions and validates required fields before submitting. Server validation
 remains authoritative and returns sanitized reasons. No additional write path,
 network endpoint or database schema is introduced.
+
+The current cook form hydrates the exact saved spec. One explicit owner button
+prepares the edited inputs, compares the returned spec to the submitted values,
+and activates only that exact draft ID. An ambiguous response triggers status
+recovery before another activation.

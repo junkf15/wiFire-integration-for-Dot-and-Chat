@@ -34,8 +34,11 @@ export function parseCookSpec(args,now=Date.now()){
         throw failure("Authorization ends must be at or after the desired finish and within 6 hours from now. Choose a shorter authorization.");
     if(mode==="probe"&&(typeof probe_channel!=="string"||!probe_channel||probe_channel.length>100))
         throw failure("Probe mode needs a confirmed probe channel (1–100 characters). Enter the exact connected channel from the probe cards, or select Timed recipe if no probe is available.");
-    if(mode==="probe"&&!within(target_f,145,205))
-        throw failure("Probe target must be 145–205°F. Enter a recipe-appropriate target and independently verify food safety.");
+    // The food target is a recipe preference chosen by the cook, not a USDA
+    // threshold enforced by software. A finite numeric input is the only
+    // target constraint; chamber, live sensor and write limits remain separate.
+    if(mode==="probe"&&!Number.isFinite(target_f))
+        throw failure("Enter a numeric probe target in °F.");
     if(mode==="timed"&&(!temp(timed_setpoint_f)||!within(timed_setpoint_f,min_f,max_f)))
         throw failure("Timed mode requires a recipe setpoint of 165–350°F in 5°F steps, within the allowed range. Correct the setpoint or envelope.");
     if(typeof allow_smoke!=="boolean"||typeof allow_warm!=="boolean"||typeof prefer_smoke!=="boolean")
@@ -182,7 +185,9 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
         const sessionId=crypto.randomUUID();
         await env.DB.prepare("INSERT INTO cook_sessions(user_id,grill_id,session_id,created_ms,expires_ms,status,spec,expected) VALUES(?,?,?,?,?,'draft',?,?)")
             .bind(owner,id,sessionId,now,spec.expires_ms,JSON.stringify(spec),JSON.stringify(fingerprint(snapshot))).run();
-        return result(await latest());
+        // Return the precise newly created draft, not another request's latest
+        // row; an explicit browser authorization must use its exact ID.
+        return result(await env.DB.prepare("SELECT * FROM cook_sessions WHERE user_id=? AND grill_id=? AND session_id=?").bind(owner,id,sessionId).first());
     }
     const row=await exact();
     if(!row)throw failure("Exact cook session required. Check current cook plan or prepare a new draft.");

@@ -1,6 +1,6 @@
 # Dashboard help and troubleshooting
 
-Every editable dashboard field has a nearby circular **i**. Tap it on a
+Every editable dashboard field has a nearby compact circular **i** (16-pixel visible circle, larger touch area). Tap it on a
 phone, or focus the disclosure with Tab and open with Enter/Space. It
 opens ordinary readable text, not a hover-only tooltip. The widget has
 the same help for the fields it exposes; cook activation remains on the
@@ -15,7 +15,7 @@ not proof of food safety or supported limits for every Traeger model.
 | Confirmed model | Recognized account model, or Ironwood XL only if verified onsite |
 | Mode | Probe guided or Timed recipe |
 | Probe channel | Exact connected channel (1–100 characters), reading 32–250°F; required only in probe mode |
-| Probe target | 145–205°F, recipe appropriate; not a chamber setting |
+| Probe target | Any finite numeric °F target chosen by the cook; not a chamber setting |
 | Timed recipe setpoint | 165–350°F, multiples of 5, within envelope and native limits |
 | Finish | Future local date/time before rest |
 | Authorization ends | Local date/time at or after finish, no more than six hours from now |
@@ -23,13 +23,15 @@ not proof of food safety or supported limits for every Traeger model.
 | Allow Super Smoke | Optional; separate hardware acceptance required, 185–225°F conservative range |
 | Prefer Super Smoke | Only when Allow Super Smoke is checked |
 | Allow Keep Warm | Optional; separate hardware acceptance and min 165°F; explicit independently verified holding/resume direction |
-| Consent | Review exact server plan and check onsite confirmation once |
+| Authorize cook | Review the displayed plan or enter your own settings; tap once while onsite |
 
 Prepare makes a draft, not a physical change. The preview includes probe
 or timed recipe, confirmed model, range, finish, expiry and switch
-permissions. Editing plan inputs requires a new draft. Authorization is
-enabled only when a valid draft, enabled runtime and checked consent
-exist. Stop prevents future automatic writes but does not shut down the
+permissions. Editing inputs changes the primary button to Prepare & authorize cook.
+That single explicit action prepares the exact owner-selected settings
+and activates them if the runtime is enabled and live checks pass. A
+saved draft populates the actual settings rather than unrelated defaults.
+No food target range is enforced; USDA recommendations remain guidance. Stop prevents future automatic writes but does not shut down the
 grill. The owner must be onsite. Independent thermometer verification and
 native alerts remain required.
 
@@ -51,8 +53,8 @@ after a failed request. Never blindly retry an uncertain adjustment.
 | Probe unavailable | Verify exact channel/connection; intentionally prepare a timed plan if no probe |
 | Unverified switch | Uncheck feature and preference, or arrange separate onsite hardware acceptance |
 | Runtime disabled | Ask the integration owner to enable this particular finite cook or trial; refresh status. Code merge or draft preparation does not enable writes |
-| Checkbox not checked | Review exact server preview, then check the onsite confirmation |
-| Inputs changed or authorization expired | Prepare a new plan, review again |
+| Ready to authorize | Tap Authorize cook once; do not look for an additional checkbox |
+| Inputs changed or authorization expired | Enter corrected values and authorize the new exact plan |
 | Native settings changed | Use native app, prepare again; no silent override |
 | Prior adjustment uncertain / in progress | Verify native state and status, reconcile or acknowledge only when appropriate; no resend |
 | Network, sign-in, service error | Check connection/sign-in and current plan/proposal status; verify native state before attempting another write |

@@ -134,7 +134,7 @@ test("Cook preparation explains specific field and live-state refusals without w
         [{min_f:300,max_f:200},/minimum exceeds maximum/],
         [{finish_at:"invalid"},/completion.*future/],
         [{expires_at:new Date(start+hour).toISOString()},/at or after/],
-        [{mode:"probe",probe_channel:"p0",target_f:120},/Probe target.*145–205/],
+        [{mode:"probe",probe_channel:"p0",target_f:null},/numeric probe target/],
         [{prefer_smoke:true},/requires Allow Super Smoke/],
         [{allow_warm:true,min_f:185},/minimum of 165/],
     ];
@@ -151,5 +151,18 @@ test("Cook preparation explains specific field and live-state refusals without w
         f.deps.readFresh=async()=>({snapshot:{...state(start),...patch}});
         await assert.rejects(f.call("prepare",params),pattern);
     }
+    assert.equal(f.sent.length,0);
+});
+
+
+test("Food target belongs to owner; numeric targets outside previous recipe range are accepted unchanged",async()=>{
+    const f=fixture(true,true);
+    for(const target of [120,130,135,145,210,225]){
+        const spec=parseCookSpec({...params,mode:"probe",probe_channel:"p0",target_f:target},start);
+        assert.equal(spec.target_f,target);
+    }
+    const draft=(await f.call("prepare",{...params,mode:"probe",probe_channel:"p0",target_f:135})).session;
+    assert.equal(draft.spec.target_f,135);
+    assert.equal((await arm(f,draft.id)).session.status,"active");
     assert.equal(f.sent.length,0);
 });
