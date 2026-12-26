@@ -386,10 +386,12 @@ No change to approval or runtime requirements.
 
 Use prepare_cook_session to create a finite draft: grill_id, mode probe/timed,
 finish_at, expires_at, min_f/max_f, allow_smoke/allow_warm/prefer_smoke;
-probe mode requires confirmed probe_channel and target_f, timed mode requires
+probe mode requires confirmed probe_channel and a finite owner-selected numeric
+target_f (no recipe-range restriction), timed mode requires
 owner-approved timed_setpoint_f without a probe. Optional confirmed_model.
-Owner activates once on the private dashboard after reviewing scope and agreeing
-to onsite physical supervision. No agent approval method. Runtime
+Owner activates once on the private dashboard by tapping Authorize cook, or
+Prepare & authorize cook for new/edited settings, while onsite. No extra
+consent checkbox. A requested target is never replaced by a USDA recommendation. No agent approval method. Runtime
 WIFIRE_SESSION_CONTROL disabled by default. Once activated, owner may explicitly
 direct allowed settings via set_cook_direction (kind/value, food_verified for
 Keep Warm on, known resume_f for off). step_cook_session performs at most one

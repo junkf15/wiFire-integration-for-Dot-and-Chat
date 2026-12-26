@@ -132,7 +132,7 @@ uncertain write then no retry, manual one-shot isolation. See COOK_SESSION.md.
 ## Dashboard error/help regression
 
 Synthetic embedded-browser fixtures cover missing dates, invalid inputs, server
-refusals, non-JSON sign-in responses, disabled runtime, consent and edited drafts,
+refusals, non-JSON sign-in responses, disabled runtime, single-click authorization of existing and edited drafts,
 local error alerts, and keyboard/touch disclosure markup for every editable field.
-Session fixtures cover individual input and live-state refusals with zero writes.
+Session fixtures cover individual input and live-state refusals with zero writes, and explicitly accept owner-selected targets outside the old recipe limits. The browser fills saved plans, checks status before recovery, and verifies a prepared draft matches every requested field before activating.
 The actual iOS host and autonomous hardware remain separate acceptance gates.

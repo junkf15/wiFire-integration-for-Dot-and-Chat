@@ -19,8 +19,9 @@ command, indefinite permission, unattended heating, or emergency safety logic.
    device/manufacturer limits. For serving at 6:30 after a 20-minute rest,
    use 6:10 as the target cooking-completion time.
 2. If a confirmed connected meat probe is present, use **Probe guided** mode.
-   The owner confirms channel and recipe-appropriate target (145–205°F in
-   this narrow implementation). A loss of that approved probe mid-cook pauses
+   The owner confirms the channel and chooses any finite numeric internal
+   target in °F. USDA recommendations are advisory; the software does not
+   enforce a food-temperature range or substitute another target. A loss of that approved probe mid-cook pauses
    control; it does **not** silently switch into timed mode.
 3. If no probe is present, choose **Timed recipe**. The assistant proposes the
    chamber setpoint from stated food, cut, mass, method and time available;
@@ -28,8 +29,9 @@ command, indefinite permission, unattended heating, or emergency safety logic.
    a probe or fabricate a core reading. End time estimates are not food
    temperatures: check an independent thermometer before serving. A given
    chamber setpoint cannot guarantee a particular finish or doneness.
-4. Owner authorizes the exact finite plan **once** on the private dashboard,
-   confirming physical presence, native model/alarms and ability to supervise.
+4. Owner authorizes the exact finite plan **once** using Authorize cook.
+   An edited or new form can be prepared and authorized in one click. The
+   button itself is the explicit onsite authorization, not another checkbox.
    The owner remains onsite, but need not monitor the phone or approve every
    step. The separate runtime flag `WIFIRE_SESSION_CONTROL=enabled`
    must have been expressly approved; source merge is not runtime consent.
@@ -133,5 +135,7 @@ native switches before enabling their acceptance flags.
 The private dashboard exposes a local alert, exact immutable preview (including
 model, probe, switch permissions), and a readiness message for disabled buttons.
 Use the adjacent i disclosures for field ranges. Editing plan inputs invalidates
-local consent; prepare again. Failed actions require checking current status and
+the displayed draft; the primary button prepares and authorizes the new
+exact plan in one click. A failed request causes a fresh status check on the
+next explicit authorization rather than an extra checkbox. Failed actions require checking current status and
 native state before authorizing or stepping. See [dashboard troubleshooting](DASHBOARD_HELP.md).

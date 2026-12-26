@@ -116,3 +116,8 @@ Readable refusals use fixed sanitized messages; raw provider/DB error bodies,
 credentials and secret values remain private. Client input changes invalidate
 local consent, and failed requests require a status check before additional
 control. These UI cues do not override any server-side authorization or safety gate.
+
+Removing the recipe-target bounds does not relax any hardware bounds,
+identity, expiry, native state or verification gates. The explicit owner-only
+Authorize cook button is itself consent; server authorization remains exact and
+owner scoped. The prepared response is tied to the new exact ID.

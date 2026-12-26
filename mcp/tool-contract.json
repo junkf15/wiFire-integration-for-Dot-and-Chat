@@ -1227,8 +1227,7 @@
                     },
                     "target_f": {
                         "type": "number",
-                        "minimum": 145,
-                        "maximum": 205
+                        "description": "Owner-selected food temperature in °F; guidance is advisory."
                     },
                     "finish_at": {
                         "type": "string",

@@ -105,3 +105,7 @@ A disabled runtime is intentionally visible as a blocking prerequisite, not a
 reason to enable control globally. Only enable a separately authorized onsite
 cook/trial and refresh status. Field help and actionable refusal messages are
 static/code changes and require no new environment variables or migration.
+
+The revised user-selected target and single authorization UI require no new
+configuration, migration or secret. Preserve the owner's runtime and expiry
+state on deployment.

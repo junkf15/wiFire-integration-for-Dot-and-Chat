@@ -106,3 +106,7 @@ no automation replaces manufacturer safeguards or presence near the grill.
 Field-level information disclosures and clear refusal/readiness text improve
 setup without expanding physical control or declaring unverified hardware accepted.
 See [dashboard troubleshooting](DASHBOARD_HELP.md).
+
+The cook chooses the internal target independently of USDA advisory guidelines.
+The single explicit authorization path and compact help do not broaden the
+physical actuator envelope or remote-start capabilities.

@@ -119,8 +119,9 @@ device telemetry and later readback. See [supervised controls](docs/SUPERVISED_C
 
 ## Bounded cook sessions
 
-User approves one finite onsite plan, either confirmed-probe guided or a
-timed recipe without a probe. A separately scheduled checkpoint can manage
+User approves one finite onsite plan with a single Authorize cook click, either confirmed-probe guided or a
+timed recipe without a probe. The cook chooses the numeric internal target;
+USDA guidance is advisory, never a recipe lockout. A separately scheduled checkpoint can manage
 an approved chamber envelope (up to 10°F per step), plus separately
 hardware-verified permitted switches and explicit directions. No self-running
 browser dependency, no universal doneness claim for timed cooks. All session

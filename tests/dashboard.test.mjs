@@ -290,33 +290,77 @@ test("Mobile dashboard exposes missing fields and server rejection beside cook c
     assert.equal(el("session-arm").disabled,true);
 });
 
-test("Disabled runtime and unchecked consent are actionable; a changed draft cannot arm", async () => {
+test("Runtime ready authorizes existing exact draft in one click, without checkbox", async () => {
     let enabled=false, activateCount=0;
-    const spec={mode:"timed",min_f:165,max_f:300,timed_setpoint_f:225,finish_ms:Date.now()+3600000,expires_ms:Date.now()+7200000,allow_smoke:false,allow_warm:false};
-    const {document}=await browserFixture({
+    const spec={grill_id:"fixture-grill",mode:"probe",probe_channel:"p0",target_f:135,min_f:165,max_f:300,finish_ms:Date.now()+3600000,expires_ms:Date.now()+7200000,allow_smoke:false,allow_warm:false};
+    const {document,calls}=await browserFixture({
         sessionResponse:body=>{
             if(body.action==="activate"){
                 activateCount++;
-                return new Response(JSON.stringify({error:"Native settings changed; prepare again."}),{status:400});
+                assert.equal(body.authorize,true);
+                assert.equal(body.session_id,"fixture-session");
+                return new Response(JSON.stringify({enabled,session:{id:"fixture-session",status:"active",spec}}));
             }
             return new Response(JSON.stringify({enabled,session:{id:"fixture-session",status:"draft",spec}}));
         },
     });
     const el=id=>document.getElementById(id);
-    assert.match(el("session-readiness").textContent,/runtime is disabled/);
+    assert.match(el("session-readiness").textContent,/runtime disabled/);
     assert.equal(el("session-arm").disabled,true);
     enabled=true;
     await el("session-check").onclick();
-    assert.match(el("session-readiness").textContent,/checkbox/);
-    el("session-consent").checked=true; el("session-consent").onchange();
+    assert.match(el("session-readiness").textContent,/Ready to authorize/);
+    assert.equal(el("session-target").value,"135");
     assert.equal(el("session-arm").disabled,false);
     await el("session-arm").onclick();
-    assert.match(el("session-error").textContent,/Native settings changed/);
-    el("session-max").onchange();
-    assert.match(el("session-readiness").textContent,/inputs changed/);
-    assert.equal(el("session-arm").disabled,true);
-    await el("session-arm").onclick();
     assert.equal(activateCount,1);
+    assert.equal(calls.filter(c=>c.body.action==="prepare").length,0);
+    assert.match(el("session-preview").textContent,/active/);
+    assert.equal(el("session-arm").disabled,true);
+});
+
+test("One click prepares and authorizes the user's own edited target",async()=>{
+    const spec={grill_id:"fixture-grill",mode:"probe",probe_channel:"p0",target_f:145,min_f:165,max_f:300,
+        finish_ms:Date.now()+3600000,expires_ms:Date.now()+7200000,allow_smoke:false,allow_warm:false,prefer_smoke:false,confirmed_model:"Ironwood XL"};
+    let current={id:"prior",status:"draft",spec};
+    const {document,calls}=await browserFixture({
+        sessionResponse:body=>{
+            if(body.action==="prepare")current={id:"new",status:"draft",spec:{...spec,target_f:body.target_f,
+                finish_ms:Date.parse(body.finish_at),expires_ms:Date.parse(body.expires_at)}};
+            if(body.action==="activate"){
+                assert.equal(body.session_id,"new");assert.equal(body.authorize,true);
+                current={...current,status:"active"};
+            }
+            return new Response(JSON.stringify({enabled:true,session:current}));
+        },
+    });
+    const el=id=>document.getElementById(id);
+    el("session-target").value="130"; el("session-target").oninput();
+    assert.equal(el("session-arm").textContent,"Prepare & authorize cook");
+    await el("session-arm").onclick();
+    assert.deepEqual(calls.filter(c=>c.path==="/cook-session").map(c=>c.body.action),["status","prepare","activate"]);
+    assert.equal(current.spec.target_f,130);
+    assert.equal(current.status,"active");
+});
+
+test("Authorization failure stays local and next click recovers status without repeating active authorization",async()=>{
+    let calls=0, active=false;
+    const spec={grill_id:"fixture-grill",mode:"timed",min_f:165,max_f:300,timed_setpoint_f:225,finish_ms:Date.now()+3600000,expires_ms:Date.now()+7200000,allow_smoke:false,allow_warm:false};
+    const {document}=await browserFixture({
+        sessionResponse:body=>{
+            if(body.action==="activate"){
+                calls++;active=true;
+                return new Response(JSON.stringify({error:"Response unavailable; check current plan."}),{status:400});
+            }
+            return new Response(JSON.stringify({enabled:true,session:{id:"fixture-session",status:active?"active":"draft",spec}}));
+        },
+    });
+    const el=id=>document.getElementById(id);
+    await el("session-arm").onclick();
+    assert.match(el("session-error").textContent,/Response unavailable/);
+    await el("session-arm").onclick();
+    assert.equal(calls,1);
+    assert.match(el("session-preview").textContent,/active/);
 });
 
 test("Failed or non-JSON plan status remains visible locally instead of being swallowed", async () => {
@@ -337,6 +381,6 @@ test("All editable dashboard and widget fields have adjacent accessible help dis
         assert.ok(labels.length>=10);
         for(const match of labels)assert.match(source.slice(match.index+match[0].length),/^<details class="field-help"><summary aria-label="Help:/,match[0]);
         assert.match(source,/role="alert"/);
-        assert.match(source,/44px/);
+        assert.match(source,/width:16px; height:16px/);
     }
 });
