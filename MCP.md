@@ -381,3 +381,23 @@ optional `confirmed_model` in the proposal must be directly confirmed by
 onsite owner as the exact native model; any conflicting returned model blocks
 the proposal. Raw and effective limits and their provenance remain distinct.
 No change to approval or runtime requirements.
+
+## 11. Bounded cook sessions
+
+Use prepare_cook_session to create a finite draft: grill_id, mode probe/timed,
+finish_at, expires_at, min_f/max_f, allow_smoke/allow_warm/prefer_smoke;
+probe mode requires confirmed probe_channel and target_f, timed mode requires
+owner-approved timed_setpoint_f without a probe. Optional confirmed_model.
+Owner activates once on the private dashboard after reviewing scope and agreeing
+to onsite physical supervision. No agent approval method. Runtime
+WIFIRE_SESSION_CONTROL disabled by default. Once activated, owner may explicitly
+direct allowed settings via set_cook_direction (kind/value, food_verified for
+Keep Warm on, known resume_f for off). step_cook_session performs at most one
+conservative adjustment per slow checkpoint subject to runtime/session guards,
+native override, temperature bounds/freshness/verification. Schedule only
+while active, owner onsite, before expiry, within plan/user request. Stop via
+stop_cook_session; physical grill remains authoritative. A missed checkpoint,
+lost probe in probe mode or unresolved state pauses. Never claim doneness from
+a timed recipe. reconcile_grill_adjustment obtains independent delayed actual
+read-back of an acknowledged write, without retry or device command.
+See [cook session](docs/COOK_SESSION.md).

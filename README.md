@@ -3,7 +3,7 @@ Canonical development repository for a private ChatGPT MCP adapter ported from [
 
 ## Current status
 
-The adapter is deployed privately, with real MQTT readings confirmed in the native app. The supervised-control feature provides source-informed temperature, Super Smoke and Keep Warm proposals, **disabled by default and not yet physically verified**. Actual writes require a separately enabled trial and an exact onsite owner-approved single-use proposal. Automated cook management is not implemented. The private deployment is intentionally separate from this public source repository.
+The adapter is deployed privately, with real MQTT readings confirmed in the native app. The supervised-control feature provides source-informed temperature, Super Smoke and Keep Warm proposals, **disabled by default and not yet physically verified**. Actual writes require a separately enabled trial and an exact onsite owner-approved single-use proposal. Finite supervised cook-session code is available but disabled by default and not hardware-accepted; see the session guide. The private deployment is intentionally separate from this public source repository.
 
 ## Design
 - Auth: upstream Cognito USER_PASSWORD_AUTH; connection setup by the owner in a private site. Never send a password to ChatGPT or write it to source. Password only used to authenticate and discarded. Store refresh/ID tokens as AES-GCM ciphertext with owner identity as associated data; encryption key in a native runtime secret. Re-authentication required if challenge or refresh fails. No account-wide information or signed MQTT URL returned as tool results. Do not deploy any open/public audience.
@@ -45,6 +45,7 @@ JavaScript uses ESLint's recommended rules, including the script embedded in the
 | [Security](docs/SECURITY.md) | Identity, authentication, token storage, threat model and failure boundaries |
 | [Deployment](docs/DEPLOYMENT.md) | Local build, private hosted configuration and safe contribution workflow |
 | [Testing](docs/TESTING.md) | CI jobs, fixture coverage and separate live-device acceptance checklist |
+| [Cook session](docs/COOK_SESSION.md) | Single authorization, probe-guided or timed recipe logic, slow cloud checkpoints, override and delayed readback |
 | [Supervised controls](docs/SUPERVISED_CONTROLS.md) | Exact proposal, owner approval, trial gates and acceptance |
 | [Control roadmap](docs/CONTROL_ROADMAP.md) | Future supervised control requirements and explicit current limits |
 | [Editor guide](docs/EDITOR_GUIDE.md) | Human-readable comments, style and Notepad++ syntax highlighting |
@@ -114,3 +115,13 @@ temperature or switch proposal only after a separately approved live trial
 is enabled. The in-chat resource allows preparation/status, not approval.
 The owner retains native control, and every real write requires advancing
 device telemetry and later readback. See [supervised controls](docs/SUPERVISED_CONTROLS.md).
+
+## Bounded cook sessions
+
+User approves one finite onsite plan, either confirmed-probe guided or a
+timed recipe without a probe. A separately scheduled checkpoint can manage
+an approved chamber envelope (up to 10°F per step), plus separately
+hardware-verified permitted switches and explicit directions. No self-running
+browser dependency, no universal doneness claim for timed cooks. All session
+runtime capability flags are off by default, awaiting separate actual hardware
+and cadence acceptance. See [cook sessions](docs/COOK_SESSION.md).

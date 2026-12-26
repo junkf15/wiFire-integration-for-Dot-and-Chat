@@ -145,3 +145,9 @@ manufacturer model name/number (not serial number). For documented exact
 Ironwood XL only, zero/missing limits may be supplemented with the published
 rated range, never overriding a positive genuine device bound or mismatching
 inventory identity.
+
+Cook authorization migration 0003: cook_sessions records exact finite spec,
+owner/grill/session ID, state, last expected native settings fingerprint,
+queued explicit owner direction, atomic checkpoint time and latest result.
+No credential data. Individual writes continue using control_plans audit
+(owner/grill and internal session binding). Stop/expiry does not shut down.

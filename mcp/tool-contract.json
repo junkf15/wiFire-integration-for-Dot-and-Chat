@@ -2,7 +2,7 @@
     "schemaVersion": "1.0.0",
     "title": "WiFIRE Cook Monitor agent contract",
     "implementationVersion": "0.1.0",
-    "status": "Experimental monitor; supervised single-use trial controls disabled by default and not hardware verified.",
+    "status": "Experimental passive monitor, one-shot hardware trial, finite supervised cook sessions disabled by default. Temperature change physically verified once; switch and session automation hardware acceptance pending.",
     "provenance": {
         "upstream": "https://github.com/johnvoipguy/Traeger-WiFire",
         "upstreamCommit": "8971c5b21864b4aca9b27d2f1c50c8fc01a161c4",
@@ -15,7 +15,8 @@
         "Older samples omit weather; null weather means not configured or unavailable. No precise coordinates or owner identity in sample payloads.",
         "Only a separate owner-approved runtime trial and exact onsite browser authorization allow a physical adjustment. MCP approval unavailable; no autonomous control.",
         "Current physical adjustment mappings source-informed and tested with fixtures only; no real-device write has been verified. Keep Warm pauses modeled ETA; Super Smoke changes reset the fit.",
-        "Reported min/max may be missing/zero; effective bounds may come from exact manufacturer-documented Ironwood XL identity, with raw fields retained and positive device bounds always intersected. Conflicting or unknown models fail closed. No generic defaults or broader trial envelope."
+        "Reported min/max may be missing/zero; effective bounds may come from exact manufacturer-documented Ironwood XL identity, with raw fields retained and positive device bounds always intersected. Conflicting or unknown models fail closed. No generic defaults or broader trial envelope.",
+        "Session activation is private same-origin owner action once; runtime WIFIRE_SESSION_CONTROL separately enabled. No unbounded control; runtime expiry and native supervision mandatory. Timed mode must use owner-approved recipe setpoint and estimate only."
     ],
     "transport": {
         "endpointPath": "/mcp",
@@ -998,6 +999,721 @@
             }
         },
         {
+            "outputSchema": {
+                "type": "object",
+                "required": [
+                    "enabled",
+                    "plan"
+                ],
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "plan": {
+                        "type": [
+                            "object",
+                            "null"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "status": {
+                                "type": "string"
+                            },
+                            "expires_at": {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            "requested": {
+                                "type": "object"
+                            },
+                            "baseline": {
+                                "type": "object"
+                            },
+                            "result": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            }
+                        },
+                        "required": [
+                            "id",
+                            "status",
+                            "expires_at",
+                            "requested",
+                            "baseline",
+                            "result"
+                        ],
+                        "additionalProperties": false
+                    },
+                    "note": {
+                        "type": "string"
+                    }
+                },
+                "additionalProperties": false
+            },
+            "upstreamActivity": "Passive fresh telemetry; no device write or retry.",
+            "sideEffects": "Updates original acknowledged adjustment's audit state to verified only if delayed independent readback matches; unknown transport stays uncertain.",
+            "exampleArguments": {
+                "grill_id": "example-grill",
+                "plan_id": "example-plan"
+            },
+            "exampleDecodedResult": {
+                "enabled": false,
+                "plan": null
+            },
+            "caveats": [
+                "No resend, no automatic clearing of unknown transport."
+            ],
+            "name": "reconcile_grill_adjustment",
+            "description": "Read fresh telemetry to reconcile a previously acknowledged but delayed adjustment. Does not send a device command or retry; unknown delivery remains uncertain.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "grill_id": {
+                        "type": "string"
+                    },
+                    "plan_id": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "grill_id",
+                    "plan_id"
+                ],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": true
+            }
+        },
+        {
+            "outputSchema": {
+                "type": "object",
+                "required": [
+                    "enabled",
+                    "session"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "session": {
+                        "type": [
+                            "object",
+                            "null"
+                        ],
+                        "required": [
+                            "id",
+                            "status",
+                            "spec",
+                            "expected",
+                            "direction",
+                            "last_step_at",
+                            "result"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "status": {
+                                "type": "string"
+                            },
+                            "spec": {
+                                "type": "object"
+                            },
+                            "expected": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            },
+                            "direction": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            },
+                            "last_step_at": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "result": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "upstreamActivity": "Read inventory and fresh telemetry; may reconcile acknowledged adjustment by independent passive read.",
+            "sideEffects": "Creates owner/grill finite draft only. No physical write.",
+            "exampleArguments": {
+                "grill_id": "example-grill",
+                "mode": "timed",
+                "timed_setpoint_f": 250,
+                "min_f": 165,
+                "max_f": 300,
+                "finish_at": "2026-01-01T15:00:00Z",
+                "expires_at": "2026-01-01T16:00:00Z",
+                "allow_smoke": false,
+                "allow_warm": false,
+                "prefer_smoke": false,
+                "confirmed_model": "Ironwood XL"
+            },
+            "exampleDecodedResult": {
+                "enabled": false,
+                "session": {
+                    "id": "example-session",
+                    "status": "draft",
+                    "spec": {
+                        "grill_id": "example-grill",
+                        "mode": "timed",
+                        "timed_setpoint_f": 250,
+                        "min_f": 165,
+                        "max_f": 300,
+                        "finish_at": "2026-01-01T15:00:00Z",
+                        "expires_at": "2026-01-01T16:00:00Z",
+                        "allow_smoke": false,
+                        "allow_warm": false,
+                        "prefer_smoke": false,
+                        "confirmed_model": "Ironwood XL",
+                        "finish_ms": 1767279600000,
+                        "expires_ms": 1767283200000,
+                        "probe_channel": null,
+                        "target_f": null
+                    },
+                    "expected": {
+                        "setpoint_f": 225,
+                        "super_smoke": false,
+                        "keep_warm": false
+                    },
+                    "direction": null,
+                    "last_step_at": null,
+                    "result": null
+                }
+            },
+            "caveats": [
+                "Explicit browser activation once after reviewing exact envelope. Timed mode does not require or simulate a probe."
+            ],
+            "name": "prepare_cook_session",
+            "description": "Prepare a finite owner-reviewed cook authorization (no action). Probe mode uses user-confirmed meat probe; timed mode only uses owner-approved recipe setpoint and estimated deadline, no claim of doneness. Owner must activate once on private dashboard. Use only while owner onsite.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "grill_id": {
+                        "type": "string"
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "probe",
+                            "timed"
+                        ]
+                    },
+                    "probe_channel": {
+                        "type": "string"
+                    },
+                    "target_f": {
+                        "type": "number",
+                        "minimum": 145,
+                        "maximum": 205
+                    },
+                    "finish_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Target cook completion time before any planned rest."
+                    },
+                    "expires_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "No new writes after this time (max six hours)."
+                    },
+                    "min_f": {
+                        "type": "integer",
+                        "minimum": 165,
+                        "maximum": 350
+                    },
+                    "max_f": {
+                        "type": "integer",
+                        "minimum": 165,
+                        "maximum": 350
+                    },
+                    "timed_setpoint_f": {
+                        "type": "integer",
+                        "minimum": 165,
+                        "maximum": 350
+                    },
+                    "allow_smoke": {
+                        "type": "boolean"
+                    },
+                    "allow_warm": {
+                        "type": "boolean"
+                    },
+                    "prefer_smoke": {
+                        "type": "boolean"
+                    },
+                    "confirmed_model": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "grill_id",
+                    "mode",
+                    "finish_at",
+                    "expires_at",
+                    "min_f",
+                    "max_f",
+                    "allow_smoke",
+                    "allow_warm",
+                    "prefer_smoke"
+                ],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false
+            }
+        },
+        {
+            "outputSchema": {
+                "type": "object",
+                "required": [
+                    "enabled",
+                    "session"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "session": {
+                        "type": [
+                            "object",
+                            "null"
+                        ],
+                        "required": [
+                            "id",
+                            "status",
+                            "spec",
+                            "expected",
+                            "direction",
+                            "last_step_at",
+                            "result"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "status": {
+                                "type": "string"
+                            },
+                            "spec": {
+                                "type": "object"
+                            },
+                            "expected": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            },
+                            "direction": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            },
+                            "last_step_at": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "result": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "upstreamActivity": "None; local session state only.",
+            "sideEffects": "None.",
+            "exampleArguments": {
+                "grill_id": "example-grill"
+            },
+            "exampleDecodedResult": {
+                "enabled": false,
+                "session": null
+            },
+            "caveats": [
+                "Session enabled flag is distinct from single-action trial."
+            ],
+            "name": "get_cook_session",
+            "description": "Read status of the owner's current finite cook authorization. No grill action.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "grill_id": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "grill_id"
+                ],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true
+            }
+        },
+        {
+            "outputSchema": {
+                "type": "object",
+                "required": [
+                    "enabled",
+                    "session"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "session": {
+                        "type": [
+                            "object",
+                            "null"
+                        ],
+                        "required": [
+                            "id",
+                            "status",
+                            "spec",
+                            "expected",
+                            "direction",
+                            "last_step_at",
+                            "result"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "status": {
+                                "type": "string"
+                            },
+                            "spec": {
+                                "type": "object"
+                            },
+                            "expected": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            },
+                            "direction": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            },
+                            "last_step_at": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "result": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "upstreamActivity": "Fresh passive telemetry and at most one session-authorized typed physical adjustment with preflight/readback.",
+            "sideEffects": "Claims slow checkpoint; may change physical setting only if active authorized session meets all requirements; audit persisted.",
+            "exampleArguments": {
+                "grill_id": "example-grill",
+                "session_id": "example-session"
+            },
+            "exampleDecodedResult": {
+                "enabled": false,
+                "session": null
+            },
+            "caveats": [
+                "Never run without active explicit owner-approved onsite session. No automatic retries, ignition, shutdown or safety guarantee.",
+                "Missed checkpoint or changed native setting pauses. Timed mode manages agreed chamber schedule, not food doneness."
+            ],
+            "name": "step_cook_session",
+            "description": "Perform one conservative scheduled control checkpoint only under an active onsite owner-approved finite session and enabled runtime. Reads fresh state, checks manual override, computes bounded action, logs and independently verifies or pauses. May change a physical setting; never run outside an explicitly authorized session or while owner away. No ignition, shutdown, or retry.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "grill_id": {
+                        "type": "string"
+                    },
+                    "session_id": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "grill_id",
+                    "session_id"
+                ],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": true,
+                "idempotentHint": false,
+                "openWorldHint": true
+            }
+        },
+        {
+            "outputSchema": {
+                "type": "object",
+                "required": [
+                    "enabled",
+                    "session"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "session": {
+                        "type": [
+                            "object",
+                            "null"
+                        ],
+                        "required": [
+                            "id",
+                            "status",
+                            "spec",
+                            "expected",
+                            "direction",
+                            "last_step_at",
+                            "result"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "status": {
+                                "type": "string"
+                            },
+                            "spec": {
+                                "type": "object"
+                            },
+                            "expected": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            },
+                            "direction": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            },
+                            "last_step_at": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "result": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "upstreamActivity": "None; local direction only.",
+            "sideEffects": "Queues owner-requested bounded direction for active session's next valid checkpoint.",
+            "exampleArguments": {
+                "grill_id": "example-grill",
+                "session_id": "example-session",
+                "kind": "temperature",
+                "value": 250
+            },
+            "exampleDecodedResult": {
+                "enabled": false,
+                "session": null
+            },
+            "caveats": [
+                "Only explicit owner direction. Keep Warm requires verified feature, permission and independent food verification or known resume target."
+            ],
+            "name": "set_cook_direction",
+            "description": "Record an explicit owner direction within active cook session. No immediate hardware write; next authorized checkpoint may apply only within envelope. Keep Warm on requires owner's independently verified food doneness; off requires known resume setpoint.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "grill_id": {
+                        "type": "string"
+                    },
+                    "session_id": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "temperature",
+                            "super_smoke",
+                            "keep_warm"
+                        ]
+                    },
+                    "value": {
+                        "type": [
+                            "number",
+                            "boolean"
+                        ]
+                    },
+                    "food_verified": {
+                        "type": "boolean"
+                    },
+                    "resume_f": {
+                        "type": "integer",
+                        "minimum": 165,
+                        "maximum": 350
+                    }
+                },
+                "required": [
+                    "grill_id",
+                    "session_id",
+                    "kind",
+                    "value"
+                ],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false
+            }
+        },
+        {
+            "outputSchema": {
+                "type": "object",
+                "required": [
+                    "enabled",
+                    "session"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "session": {
+                        "type": [
+                            "object",
+                            "null"
+                        ],
+                        "required": [
+                            "id",
+                            "status",
+                            "spec",
+                            "expected",
+                            "direction",
+                            "last_step_at",
+                            "result"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "status": {
+                                "type": "string"
+                            },
+                            "spec": {
+                                "type": "object"
+                            },
+                            "expected": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            },
+                            "direction": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            },
+                            "last_step_at": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "result": {
+                                "type": [
+                                    "object",
+                                    "null"
+                                ]
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "upstreamActivity": "None; local status update.",
+            "sideEffects": "Stops future session writes; no physical change. Previously in-flight action cannot be undone.",
+            "exampleArguments": {
+                "grill_id": "example-grill",
+                "session_id": "example-session"
+            },
+            "exampleDecodedResult": {
+                "enabled": false,
+                "session": null
+            },
+            "caveats": [
+                "Use native controller to physically stop grill."
+            ],
+            "name": "stop_cook_session",
+            "description": "Revoke the owner's active finite cook session and prevent future automatic writes. Does not alter physical grill; use native controls for physical shutdown.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "grill_id": {
+                        "type": "string"
+                    },
+                    "session_id": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "grill_id",
+                    "session_id"
+                ],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": true
+            }
+        },
+        {
             "name": "open_cook_dashboard",
             "title": "Open WiFIRE cook dashboard",
             "description": "Render an in-chat WiFIRE dashboard with stored cook samples and read-only refresh controls. Use when the owner asks to open, pin, or view the grill dashboard in this conversation. A compatible host can keep it visible in picture-in-picture; otherwise it stays inline. This render tool never executes a physical change.",
@@ -1158,6 +1874,12 @@
                     },
                     "live_verified": {
                         "const": false
+                    },
+                    "session_control": {
+                        "enum": [
+                            "enabled",
+                            "disabled"
+                        ]
                     }
                 },
                 "required": [
@@ -1195,12 +1917,8 @@
             "status": "not supported or planned"
         },
         {
-            "operation": "closed-loop automation",
-            "status": "not implemented; advisory only"
-        },
-        {
-            "operation": "autonomous/bulk grill settings",
-            "status": "not implemented; supervised one-shot trial only, disabled by default"
+            "operation": "unbounded autonomous control or continuous safety monitoring",
+            "status": "not implemented; finite authorized slow checkpoints only"
         }
     ],
     "errorExample": {

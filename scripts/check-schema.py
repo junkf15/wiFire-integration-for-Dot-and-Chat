@@ -18,7 +18,7 @@ with sqlite3.connect(":memory:") as db:
     tables = db.execute(
         "SELECT name FROM sqlite_master WHERE type='table'"
     ).fetchall()
-    assert {"connections", "samples", "weather_config", "control_plans"}.issubset({row[0] for row in tables})
+    assert {"connections", "samples", "weather_config", "control_plans", "cook_sessions"}.issubset({row[0] for row in tables})
 
     # Insert two fake owners and exercise the single-owner UPSERT.
     db.execute("INSERT INTO connections VALUES(?,?,?)", ("owner-a", "cipher-a", "t0"))

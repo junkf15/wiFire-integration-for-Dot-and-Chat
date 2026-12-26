@@ -103,12 +103,18 @@ test("every tool has a valid illustrative input and output, with no invented con
         "connection_status",
         "get_cook_analysis",
         "get_cook_history",
+        "get_cook_session",
         "get_grill_adjustment",
         "get_live_snapshot",
         "list_grills",
         "open_cook_dashboard",
+        "prepare_cook_session",
         "prepare_grill_adjustment",
+        "reconcile_grill_adjustment",
         "revoke_grill_adjustment",
+        "set_cook_direction",
+        "step_cook_session",
+        "stop_cook_session",
     ]);
     for (const tool of contract.tools) {
         assert.ok(tool.sideEffects);
