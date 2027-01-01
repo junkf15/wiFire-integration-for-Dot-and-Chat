@@ -33,7 +33,8 @@ export function controlObservation(raw, receipt, inventoryModel = null, confirme
 
 /**
  * Validate proposal shape and bounds before obtaining a device observation.
- * Inputs: owner-selected grill, exact requested action, connected probe and
+ * Inputs: owner-selected grill, exact requested action, probe for temperature
+ * and Keep Warm (not a standalone Super Smoke toggle), and
  * for Keep Warm off an explicitly confirmed native resume target.
  * Output: immutable normalized local proposal. No external calls.
  */
@@ -41,7 +42,10 @@ export function parseAdjustment(args,timedSession=false) {
     const {grill_id, kind, value, probe_channel, resume_f, confirmed_model} = args;
     if (typeof grill_id !== "string" || !/^[\w.-]{1,128}$/.test(grill_id))
         throw new ControlRefusal("Choose a grill from the account inventory.");
-    if (!timedSession && (typeof probe_channel !== "string" || !probe_channel || probe_channel.length > 100))
+    const validProbe=typeof probe_channel === "string" && probe_channel.length>0 && probe_channel.length<=100;
+    // Super Smoke changes combustion mode only; live chamber, setpoint,
+    // model, flags, fault and owner-approved exact switch remain mandatory.
+    if (!timedSession && kind!=="super_smoke" && !validProbe)
         throw new ControlRefusal("Select a connected probe explicitly. Enter the exact channel from live probe cards (1–100 characters).");
     try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment. Choose Temperature (165–350°F in 5°F steps), or Super Smoke/Keep Warm with On or Off."); }
     if (kind === "keep_warm" && value === false &&
@@ -49,7 +53,7 @@ export function parseAdjustment(args,timedSession=false) {
         throw new ControlRefusal("Confirm the expected native cooking temperature before resuming from Keep Warm: 165–350°F in 5°F steps, matching the native resume setting.");
     if(confirmed_model!==undefined&&confirmed_model!==null&&!knownGrillModel(confirmed_model))
         throw new ControlRefusal("Confirmed model is not in the manufacturer-verified trial catalog. Use a recognized account model or confirm Ironwood XL only if that is the exact native model.");
-    return {grill_id, kind, value, probe_channel:timedSession?null:probe_channel, timed_only:timedSession, resume_f:kind==="keep_warm"&&!value?resume_f:null,
+    return {grill_id, kind, value, probe_channel:timedSession||!validProbe?null:probe_channel, timed_only:timedSession, resume_f:kind==="keep_warm"&&!value?resume_f:null,
         confirmed_model:knownGrillModel(confirmed_model)?.model??null};
 }
 
@@ -77,7 +81,10 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
         (fresh(snapshot.pellets_pct) && snapshot.pellets_pct <= 15))
         throw new ControlRefusal("Grill state is outside the supervised trial envelope. Check setpoint 165–350°F, actual chamber within 65°F, and known pellet level above 15%; correct onsite and refresh.");
     const probe = (snapshot.probes ?? []).find(p=>p.channel===plan.probe_channel);
-    if (!plan.timed_only && (!probe?.connected || !fresh(probe.temperature_f) || probe.temperature_f < 32 ||
+    // Standalone smoke toggles do not need food-temperature evidence.
+    // A probe-guided session must still retain its specific approved probe.
+    const requiresProbe=!plan.timed_only&&(plan.kind!=="super_smoke"||!!plan.session_id);
+    if (requiresProbe && (!probe?.connected || !fresh(probe.temperature_f) || probe.temperature_f < 32 ||
         probe.temperature_f > 250))
         throw new ControlRefusal("The selected probe must be connected and plausible (32–250°F). Check the exact probe channel and seating in the native controller.");
     if (typeof flags.super_smoke !== "boolean" || typeof flags.keep_warm !== "boolean")

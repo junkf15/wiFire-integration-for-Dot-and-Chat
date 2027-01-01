@@ -21,7 +21,7 @@ const sample=(t,extra={})=>({
     ...extra,
 });
 /** D1-compatible fixture wraps a real in-memory SQLite statement. */
-function fixture(enabled=true){
+function fixture(enabled=true,hasProbe=true){
     const db=new DatabaseSync(":memory:");
     db.exec(readFileSync(new URL("../drizzle/0002_control_plans.sql",import.meta.url),"utf8"));
     const env={WIFIRE_SUPERVISED_CONTROL:enabled?"enabled":"disabled",DB:{prepare(sql){
@@ -34,7 +34,7 @@ function fixture(enabled=true){
     const sent=[];
     const deps={now:()=>time,readFresh:async()=>{
         time+=2000;reads++;
-        return {snapshot:sample(time,{setpoint_f:setpoint,grill_f:setpoint,reported_settings:{...flags,timer_seconds_remaining:null}}),auth:{idToken:"fixture-bearer"}};
+        return {snapshot:sample(time,{setpoint_f:setpoint,grill_f:setpoint,...(!hasProbe?{probes:[]}:{}),reported_settings:{...flags,timer_seconds_remaining:null}}),auth:{idToken:"fixture-bearer"}};
     },submit:async(id,token,kind,value)=>{
         sent.push({id,token,kind,value});
         if(ambiguous)throw Error("Ambiguous timeout");
@@ -197,4 +197,33 @@ test("Ironwood XL exact verified catalog safely fills missing/zero limits, prese
     const snapshot=sample(start,{setpoint_f:275,grill_f:282,control_observation:{...p,device_at:new Date(start).toISOString(),reported_fault:false}});
     assert.equal(validateAdjustment(plan,snapshot,start),false);
     assert.throws(()=>validateAdjustment({...plan,value:310},snapshot,start),/within 25/);
+});
+
+// Super Smoke is chamber control, not a probe-dependent food endpoint.
+test("standalone Super Smoke toggles require exact approval but no meat probe",async()=>{
+    const f=fixture(true,false);
+    for(const value of [true,false]){
+        const request={kind:"super_smoke",value};
+        const p=(await f.call("prepare",request)).plan;
+        assert.equal(p.requested.probe_channel,null);
+        await assert.rejects(f.call("apply",{plan_id:p.id}),/approved/);
+        await approve(f,p.id);
+        assert.equal((await f.call("apply",{plan_id:p.id})).plan.status,"verified");
+        f.advance(121000);
+    }
+    assert.deepEqual(f.sent.map(({kind,value})=>[kind,value]),[["super_smoke",true],["super_smoke",false]]);
+    for(const [kind,value] of [["temperature",230],["keep_warm",true]]){
+        await assert.rejects(f.call("prepare",{kind,value}),/connected probe/);
+        await assert.rejects(f.call("prepare",{kind,value,probe_channel:"p0"}),/selected probe/);
+    }
+});
+
+test("probe-free Super Smoke still checks chamber limits, faults, status, and probe-session scope",()=>{
+    const plan=parseAdjustment({grill_id:grill,kind:"super_smoke",value:true});
+    const noProbe=sample(start,{probes:[]});
+    assert.equal(validateAdjustment(plan,noProbe,start),false);
+    assert.throws(()=>validateAdjustment(plan,{...noProbe,setpoint_f:250,grill_f:250},start),/185–225/);
+    assert.throws(()=>validateAdjustment(plan,{...noProbe,control_observation:{...noProbe.control_observation,reported_fault:true}},start),/Manual cook/);
+    assert.throws(()=>validateAdjustment(plan,{...noProbe,reported_settings:{super_smoke:null,keep_warm:false}},start),/indicators/);
+    assert.throws(()=>validateAdjustment({...plan,session_id:"fixture-session",probe_channel:"p0"},noProbe,start),/selected probe/);
 });

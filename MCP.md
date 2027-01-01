@@ -361,7 +361,7 @@ Read-only monitoring remains independent. Write-trial runtime flag
 `WIFIRE_SUPERVISED_CONTROL` is disabled by default. After separate owner
 authorization to trial physical changes, prepare the exact requested action
 via `prepare_grill_adjustment` (grill_id, kind = temperature/super_smoke/
-keep_warm, value = Fahrenheit integer or boolean, probe_channel, resume_f
+keep_warm, value = Fahrenheit integer or boolean, probe_channel required for temperature and Keep Warm (optional for Super Smoke), resume_f
 required for Keep Warm off). A fresh state and owner-scoped five-minute
 proposal are returned; no write. Read status via `get_grill_adjustment`.
 Only the authenticated private webpage allows onsite owner to authorize
