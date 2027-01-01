@@ -456,3 +456,21 @@ test("Normal shutdown proposal disables unrelated fields and needs one owner aut
     assert.equal(calls.filter(c=>c.body.action==="approve").length,1);
     assert.equal(calls.filter(c=>c.body.action==="apply").length,0);
 });
+
+test("Chat-prepared timed stages appear in exact plan preview and authorize once",async()=>{
+    const now=Date.now(),spec={grill_id:"fixture-grill",mode:"timed",timed_setpoint_f:225,timed_stages:[{start_ms:now+30*60000,setpoint_f:245}],min_f:180,max_f:300,finish_ms:now+7200000,expires_ms:now+7500000,allow_smoke:false,allow_warm:false,prefer_smoke:false,confirmed_model:"Ironwood XL"};
+    let current={id:"staged-draft",status:"draft",spec};
+    const {document,calls}=await browserFixture({sessionResponse:body=>{
+        if(body.action==="activate"){
+            assert.equal(body.session_id,"staged-draft");assert.equal(body.authorize,true);
+            current={...current,status:"active",next_checkpoint_at:new Date(now).toISOString()};
+        }
+        return new Response(JSON.stringify({enabled:true,session:current}));
+    }});
+    const el=id=>document.getElementById(id);
+    assert.match(el("session-preview").textContent,/Stages:.*245°F/);
+    assert.equal(JSON.parse(el("session-stages").value)[0].setpoint_f,245);
+    await el("session-arm").onclick();
+    assert.deepEqual(calls.filter(c=>c.path==="/cook-session").map(c=>c.body.action),["status","activate"]);
+    assert.match(el("session-preview").textContent,/Next eligible checkpoint/);
+});

@@ -7,7 +7,8 @@
 import { forecastCook } from "./cook-analytics.js";
 import { controlAction, ControlRefusal } from "./supervised-control.js";
 
-const MIN_STEP_MS=25*60000;
+const MIN_STEP_MS=10*60000;
+const MAX_STEP_GAP_MS=40*60000;
 const MAX_SESSION_MS=6*3600000;
 const within=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b;
 const temp=n=>Number.isInteger(n)&&n%5===0&&within(n,165,350);
@@ -19,7 +20,7 @@ const failure=m=>new ControlRefusal(m);
  * uses an owner-approved recipe setpoint and cannot infer doneness.
  */
 export function parseCookSpec(args,now=Date.now()){
-    const {grill_id,mode,probe_channel,target_f,finish_at,expires_at,min_f,max_f,timed_setpoint_f,allow_smoke,allow_warm,prefer_smoke,confirmed_model}=args;
+    const {grill_id,mode,probe_channel,target_f,finish_at,expires_at,min_f,max_f,timed_setpoint_f,timed_stages,allow_smoke,allow_warm,prefer_smoke,confirmed_model}=args;
     const finish=Date.parse(finish_at),expiry=Date.parse(expires_at);
     // Reject one condition at a time with the field, requirement and remedy.
     // Messages contain only fixed text; no credentials, raw telemetry or exceptions.
@@ -41,6 +42,23 @@ export function parseCookSpec(args,now=Date.now()){
         throw failure("Enter a numeric probe target in °F.");
     if(mode==="timed"&&(!temp(timed_setpoint_f)||!within(timed_setpoint_f,min_f,max_f)))
         throw failure("Timed mode requires a recipe setpoint of 165–350°F in 5°F steps, within the allowed range. Correct the setpoint or envelope.");
+    // Optional recipe stage transitions are absolute owner-approved times.
+    // A no-probe recipe can progress without inventing a core temperature.
+    // Limit stage count and reject unordered, out-of-envelope or late stages.
+    const stages=[];
+    if(timed_stages!==undefined&&timed_stages!==null){
+        if(mode!=="timed"||!Array.isArray(timed_stages)||timed_stages.length>8)
+            throw failure("Timed stages are available only in timed mode (up to eight).");
+        let preceding=now;
+        for(const stage of timed_stages){
+            const start=Date.parse(stage?.start_at);
+            if(!Number.isFinite(start)||start<=preceding||start>=finish||
+                !temp(stage?.setpoint_f)||!within(stage.setpoint_f,min_f,max_f))
+                throw failure("Timed stages must have increasing future start times before finish and setpoints within the approved range.");
+            stages.push({start_ms:start,setpoint_f:stage.setpoint_f});
+            preceding=start;
+        }
+    }
     if(typeof allow_smoke!=="boolean"||typeof allow_warm!=="boolean"||typeof prefer_smoke!=="boolean")
         throw failure("Explicit mode permissions required. Set each smoke and warm permission to on or off.");
     if(prefer_smoke&&!allow_smoke)
@@ -51,7 +69,7 @@ export function parseCookSpec(args,now=Date.now()){
         throw failure("Choose a supported exact confirmed model. Use the recognized account model or select Ironwood XL only if verified onsite.");
     return {grill_id,mode,probe_channel:mode==="probe"?probe_channel:null,target_f:mode==="probe"?target_f:null,
         finish_ms:finish,expires_ms:expiry,min_f,max_f,timed_setpoint_f:mode==="timed"?timed_setpoint_f:null,
-        allow_smoke,allow_warm,prefer_smoke,confirmed_model:confirmed_model??null};
+        timed_stages:stages,allow_smoke,allow_warm,prefer_smoke,confirmed_model:confirmed_model??null};
 }
 
 /** Compact native settings fingerprint; changed external state pauses. */
@@ -102,6 +120,11 @@ function verifyLive(spec,s,now){
  */
 export function chooseCookAction(spec,snapshot,samples,now,direction=null){
     const flags=snapshot.reported_settings, current=snapshot.setpoint_f;
+    if(now>=spec.finish_ms)return {reason:"Estimated finish deadline reached; verify food with thermometer",complete:true};
+    if(spec.mode==="probe"){
+        const probe=(snapshot.probes??[]).find(p=>p.channel===spec.probe_channel&&p.connected);
+        if(probe&&probe.temperature_f>=spec.target_f)return {reason:"Probe target reached; verify doneness independently",complete:true};
+    }
     if(direction){
         if(direction.kind==="keep_warm"&&!spec.allow_warm)return {reason:"Keep Warm not authorized"};
         if(direction.kind==="super_smoke"&&!spec.allow_smoke)return {reason:"Super Smoke not authorized"};
@@ -112,13 +135,18 @@ export function chooseCookAction(spec,snapshot,samples,now,direction=null){
             if(flags.keep_warm)return {reason:"Resume from Keep Warm first"};
             const value=current+Math.sign(direction.value-current)*Math.min(10,Math.abs(direction.value-current));
             if(flags.super_smoke&&(value<185||value>225))return spec.allow_smoke?{kind:"super_smoke",value:false,reason:"Disable smoke before changing range"}:{reason:"Smoke mode restricts temperature"};
-            return value===current?{reason:"Direction already satisfied",direction_done:true}:{kind:"temperature",value,reason:"Explicit authorized direction",direction_done:value===direction.value};
+            // A temperature direction remains the chosen target until replaced or resumed.
+            return value===current?{reason:"Holding explicit owner setpoint"}:{kind:"temperature",value,reason:"Explicit authorized direction"};
         }
-        if(flags[direction.kind]===direction.value)return {reason:"Direction already satisfied",direction_done:true};
-        return {...direction,reason:"Explicit authorized setting direction",direction_done:true};
+        if(direction.kind==="super_smoke"&&direction.value===true&&!within(current,185,225))
+            return chooseCookAction({...spec,prefer_smoke:true},snapshot,samples,now,null);
+        if(flags[direction.kind]===direction.value){
+            if(direction.kind==="super_smoke")return chooseCookAction({...spec,prefer_smoke:direction.value},snapshot,samples,now,null);
+            return {reason:"Direction already satisfied",direction_done:true};
+        }
+        return {...direction,reason:"Explicit authorized setting direction",direction_done:direction.kind!=="super_smoke"};
     }
     if(flags.keep_warm)return {reason:"Holding; no automatic heating changes"};
-    if(now>=spec.finish_ms)return {reason:"Estimated finish deadline reached; verify food with thermometer",complete:true};
     let desired;
     if(spec.mode==="probe"){
         const probe=(snapshot.probes??[]).find(p=>p.channel===spec.probe_channel&&p.connected);
@@ -135,7 +163,7 @@ export function chooseCookAction(spec,snapshot,samples,now,direction=null){
     }else{
         // The owner-approved timed recipe setpoint is not derived from
         // nonexistent core temperature. Completion means elapsed time only.
-        desired=spec.timed_setpoint_f;
+        desired=(spec.timed_stages??[]).filter(stage=>stage.start_ms<=now).at(-1)?.setpoint_f??spec.timed_setpoint_f;
     }
     desired=Math.max(spec.min_f,Math.min(spec.max_f,5*Math.round(desired/5)));
     desired=current+Math.sign(desired-current)*Math.min(10,Math.abs(desired-current));
@@ -151,7 +179,7 @@ function summary(row,enabled,now){
     if(!row)return {enabled,session:null};
     return {enabled,session:{id:row.session_id,status:row.status==="active"&&now>=row.expires_ms?"expired":row.status,
         spec:JSON.parse(row.spec),expected:row.expected?JSON.parse(row.expected):null,
-        direction:row.directive?JSON.parse(row.directive):null,last_step_at:row.last_step_ms?new Date(row.last_step_ms).toISOString():null,result:row.result?JSON.parse(row.result):null}};
+        direction:row.directive?JSON.parse(row.directive):null,last_step_at:row.last_step_ms?new Date(row.last_step_ms).toISOString():null,next_checkpoint_at:row.status==="active"&&now<row.expires_ms?new Date(Math.min(row.expires_ms,Math.max(now,(row.last_step_ms??now-MIN_STEP_MS)+MIN_STEP_MS))).toISOString():null,result:row.result?JSON.parse(row.result):null}};
 }
 
 /**
@@ -203,6 +231,7 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
         if(!browser||args.authorize!==true||row.status!=="draft")throw failure("Owner must authorize the exact finite cook once on the private dashboard.");
         const {snapshot}=await deps.readFresh(id,spec.confirmed_model);
         verifyLive(spec,snapshot,deps.now?.()??Date.now());
+        if((deps.now?.()??Date.now())>=spec.finish_ms)throw failure("Cook finish time has passed; prepare a new plan.");
         if(!same(expected,fingerprint(snapshot)))throw failure("Native settings changed; prepare again.");
         await env.DB.prepare("UPDATE cook_sessions SET status='active' WHERE user_id=? AND grill_id=? AND session_id=? AND status='draft' AND expires_ms>?").bind(owner,id,row.session_id,now).run();
         return result(await exact());
@@ -210,6 +239,11 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
     if(row.status!=="active")throw failure("Cook session not active. Check its status; prepare and authorize a new plan if appropriate.");
     if(action==="direction"){
         const {kind,value,food_verified,resume_f}=args;
+        if(kind==="resume_plan"){
+            if(value!==true)throw failure("Resume plan requires true.");
+            await env.DB.prepare("UPDATE cook_sessions SET directive=NULL WHERE user_id=? AND grill_id=? AND session_id=? AND status='active'").bind(owner,id,row.session_id).run();
+            return result(await exact());
+        }
         if(kind==="temperature"&&(!temp(value)||!within(value,spec.min_f,spec.max_f)))throw failure("Direction outside approved range.");
         if(kind==="super_smoke"&&(!spec.allow_smoke||typeof value!=="boolean"))throw failure("Super Smoke not authorized.");
         if(kind==="keep_warm"&&(!spec.allow_warm||typeof value!=="boolean"||
@@ -219,9 +253,9 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
         return result(await exact());
     }
     if(action!=="step")throw failure("Unsupported cook session operation.");
-    // Claim at most one step per 30 min. A missed scheduled deadline pauses,
+    // Claim at most one step per 10 min; target a 15-minute schedule. A missed scheduled deadline pauses,
     // rather than catching up with stacked writes. User may reauthorize.
-    if(now-(row.last_step_ms??row.created_ms)>60*60000){
+    if(now-(row.last_step_ms??row.created_ms)>MAX_STEP_GAP_MS){
         await update("paused","Background checkpoint missed; no further writes until owner reauthorizes.");
         return result(await exact());
     }
@@ -251,18 +285,29 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
         const decision=chooseCookAction(spec,snapshot,samples,deps.now?.()??Date.now(),direction);
         if(decision.pause||decision.complete){await update(decision.pause?"paused":"completed",decision.reason);return result(await exact());}
         if(!decision.kind){
-            await env.DB.prepare("UPDATE cook_sessions SET result=?,directive=? WHERE user_id=? AND grill_id=? AND session_id=? AND status='active'").bind(JSON.stringify({message:decision.reason}),decision.direction_done?null:row.directive,owner,id,row.session_id).run();return result(await exact());
+            await env.DB.prepare("UPDATE cook_sessions SET result=?,directive=CASE WHEN directive IS ? THEN ? ELSE directive END WHERE user_id=? AND grill_id=? AND session_id=? AND status='active'").bind(JSON.stringify({message:decision.reason}),row.directive,decision.direction_done?null:row.directive,owner,id,row.session_id).run();return result(await exact());
         }
         // Internal-only authority callback is re-read immediately before post.
         // Caller cannot supply session IDs or authorization through tool input.
+        // Reuse the just-read authorized snapshot once for internal prepare;
+        // the actual apply still requires a strictly newer independent device
+        // frame. This avoids a redundant third MQTT connection before write.
+        let useInitial=true;
         const sessionDeps={...deps,sessionId:row.session_id,timedMode:spec.mode==="timed",
+            readFresh:async(grillId,model,afterDeviceAt=null)=>{
+                if(useInitial&&afterDeviceAt===null&&grillId===id&&model===spec.confirmed_model){
+                    useInitial=false;return {snapshot,auth:null};
+                }
+                useInitial=false;return deps.readFresh(grillId,model,afterDeviceAt);
+            },
             authorizeSession:async(plan,before)=>{
                 const current=await exact(), at=deps.now?.()??Date.now();
                 if(current?.status!=="active"||current.directive!==row.directive||at>=current.expires_ms||env.WIFIRE_SESSION_CONTROL!=="enabled"||
                     plan.session_id!==row.session_id||plan.grill_id!==id||plan.probe_channel!==spec.probe_channel||
                     plan.confirmed_model!==spec.confirmed_model||before&&!same(JSON.parse(current.expected),fingerprint(before)))
                     throw failure("Cook authorization no longer applies.");
-                if(spec.mode==="timed"&&!direction&&at>=spec.finish_ms)throw failure("Timed finish reached while waiting for fresh telemetry. No command sent; verify food onsite.");
+                if(at>=spec.finish_ms)throw failure("Timed finish reached while waiting for fresh telemetry. No command sent; verify food onsite.");
+                if(before&&spec.mode==="probe"&&(before.probes??[]).some(p=>p.channel===spec.probe_channel&&p.connected&&p.temperature_f>=spec.target_f))throw failure("Probe target reached during preflight. No command sent; verify food onsite.");
                 if(plan.kind==="temperature"&&(!within(plan.value,spec.min_f,spec.max_f)||before&&Math.abs(plan.value-before.setpoint_f)>10))throw failure("Temperature outside authorized session.");
                 if(plan.kind==="super_smoke"&&(!spec.allow_smoke||env.WIFIRE_VERIFIED_SUPER_SMOKE!=="yes"))throw failure("Super Smoke unverified or not authorized.");
                 if(plan.kind==="keep_warm"&&(!spec.allow_warm||env.WIFIRE_VERIFIED_KEEP_WARM!=="yes"||!direction||direction.kind!=="keep_warm"||direction.value!==plan.value||plan.value&&!direction.food_verified))throw failure("Keep Warm not authorized or verified.");
@@ -274,7 +319,7 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
         const o=applied.plan?.result?.observed;
         if(applied.plan?.status==="verified"&&o){
             const next={setpoint_f:o.setpoint_f,super_smoke:o.reported_settings.super_smoke,keep_warm:o.reported_settings.keep_warm};
-            await env.DB.prepare("UPDATE cook_sessions SET expected=?,directive=?,result=? WHERE user_id=? AND grill_id=? AND session_id=? AND status='active'").bind(JSON.stringify(next),decision.direction_done?null:row.directive,JSON.stringify({message:decision.reason,adjustment:applied.plan}),owner,id,row.session_id).run();
+            await env.DB.prepare("UPDATE cook_sessions SET expected=?,directive=CASE WHEN directive IS ? THEN ? ELSE directive END,result=? WHERE user_id=? AND grill_id=? AND session_id=? AND status='active'").bind(JSON.stringify(next),row.directive,decision.direction_done?null:row.directive,JSON.stringify({message:decision.reason,adjustment:applied.plan}),owner,id,row.session_id).run();
         }else if(applied.plan?.status==="uncertain"){
             // Remain active solely to reconcile next read; unknown write is
             // never retried, and no additional action until exact evidence.
@@ -282,7 +327,16 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
         }else{
             // Preserve the sanitized underlying refusal from the audit plan so
             // the owner can diagnose the issue without another approval loop.
-            await update("paused",applied.plan?.result?.message??"Adjustment refused; check native controller.");
+            const message=applied.plan?.result?.message??"Adjustment refused; check native controller.";
+            // A passive-read timeout before any post is not an uncertain
+            // device write. Permit one later fresh checkpoint, never replay
+            // the rejected proposal. Any intervening external setting or
+            // second missed preflight pauses the session.
+            const previousResult=row.result?JSON.parse(row.result):null;
+            if(applied.plan?.status==="rejected"&&applied.plan.result?.acknowledged===false&&
+                message.includes("A newer device timestamp or valid preflight was unavailable")&&previousResult?.preflight_deferred!==true){
+                await env.DB.prepare("UPDATE cook_sessions SET result=? WHERE user_id=? AND grill_id=? AND session_id=? AND status='active'").bind(JSON.stringify({message:"Fresh preflight time unavailable. No command sent; await next scheduled fresh checkpoint.",preflight_deferred:true,adjustment:applied.plan}),owner,id,row.session_id).run();
+            }else await update("paused",message);
         }
     }catch(e){await update("paused",e instanceof ControlRefusal?e.message:"Cook checkpoint failed; no further writes. Verify native controller.");}
     return result(await exact());

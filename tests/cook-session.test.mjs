@@ -197,3 +197,73 @@ test("a delayed fresh frame cannot start a timed adjustment after its finish dea
     assert.match(result.session.result.message,/Timed finish reached/);
     assert.equal(f.sent.length,0);
 });
+
+test("Timed stages, persistent direction, resume plan and finish use one owner approval",async()=>{
+    const f=fixture();const staged={...params,timed_setpoint_f:225,timed_stages:[{start_at:new Date(start+30*60000).toISOString(),setpoint_f:245}]};
+    const s=(await f.call("prepare",staged)).session;
+    assert.deepEqual(s.spec.timed_stages,[{start_ms:start+30*60000,setpoint_f:245}]);
+    assert.equal((await arm(f,s.id)).session.status,"active");
+    await f.call("step",{session_id:s.id});assert.equal(f.sent.length,0);
+    f.advance(30*60000);
+    let result=await f.call("step",{session_id:s.id});
+    assert.equal(result.session.expected.setpoint_f,235);assert.ok(result.session.next_checkpoint_at);
+    f.advance(15*60000);await f.call("step",{session_id:s.id});assert.equal(f.sent.at(-1).value,245);
+    await f.call("direction",{session_id:s.id,kind:"temperature",value:230});
+    f.advance(15*60000);await f.call("step",{session_id:s.id});assert.equal(f.sent.at(-1).value,235);
+    f.advance(15*60000);await f.call("step",{session_id:s.id});assert.equal(f.sent.at(-1).value,230);
+    f.advance(15*60000);result=await f.call("step",{session_id:s.id});
+    assert.equal(f.sent.at(-1).value,230);assert.equal(result.session.direction.value,230);
+    await f.call("direction",{session_id:s.id,kind:"resume_plan",value:true});
+    f.advance(15*60000);result=await f.call("step",{session_id:s.id});
+    assert.equal(result.session.direction,null);assert.equal(f.sent.at(-1).value,240);
+    // Owner directions never extend the authorized deadline.
+    f.advance(15*60000);await f.call("step",{session_id:s.id});
+    f.advance(15*60000);await f.call("step",{session_id:s.id});
+    f.advance(15*60000);await f.call("step",{session_id:s.id});
+    f.advance(15*60000);await f.call("step",{session_id:s.id});
+    await f.call("direction",{session_id:s.id,kind:"temperature",value:250});
+    f.advance(15*60000);result=await f.call("step",{session_id:s.id});
+    assert.equal(result.session.status,"completed");assert.equal(f.sent.at(-1).value,245);
+});
+test("Timed stages reject invalid, late or out-of-envelope inputs",()=>{
+    const stage={start_at:new Date(start+hour).toISOString(),setpoint_f:250};
+    for(const options of [{timed_stages:[{...stage,setpoint_f:355}]},{timed_stages:[stage,stage]},{timed_stages:[{...stage,start_at:params.finish_at}]},{timed_stages:[{...stage,start_at:new Date(start).toISOString()}]},{mode:"probe",probe_channel:"p0",target_f:145,timed_stages:[stage]}]){
+        assert.throws(()=>parseCookSpec({...params,...options},start),/Timed stages/);
+    }
+});
+test("One passive preflight failure sends nothing and permits next fresh calculation; second failure pauses",async()=>{
+    for(const recover of [true,false]){
+        const f=fixture();const s=(await f.call("prepare",params)).session;await arm(f,s.id);
+        const read=f.deps.readFresh;let fail=true;
+        f.deps.readFresh=async(id,model,afterDevice=null)=>{
+            if(afterDevice!==null&&fail)throw Error("passive connection timeout");
+            return read(id,model);
+        };
+        let result=await f.call("step",{session_id:s.id});
+        assert.equal(result.session.status,"active");assert.equal(result.session.result.preflight_deferred,true);assert.equal(f.sent.length,0);
+        fail=!recover;f.advance(15*60000);
+        result=await f.call("step",{session_id:s.id});
+        assert.equal(result.session.status,recover?"active":"paused");assert.equal(f.sent.length,recover?1:0);
+    }
+});
+test("A concurrent owner direction is not overwritten by a previously submitted adjustment",async()=>{
+    const f=fixture();const s=(await f.call("prepare",params)).session;await arm(f,s.id);
+    await f.call("direction",{session_id:s.id,kind:"temperature",value:235});
+    const submit=f.deps.submit;
+    f.deps.submit=async(...args)=>{
+        await submit(...args);
+        await f.call("direction",{session_id:s.id,kind:"temperature",value:225});
+        return true;
+    };
+    const r=await f.call("step",{session_id:s.id});
+    assert.equal(r.session.expected.setpoint_f,235);assert.equal(r.session.direction.value,225);
+    assert.equal(f.sent.length,1);
+});
+test("15-minute cadence stays bounded and missed 40-minute window halts future commands",async()=>{
+    const f=fixture();const s=(await f.call("prepare",params)).session;await arm(f,s.id);
+    await f.call("step",{session_id:s.id});assert.equal(f.sent.length,1);
+    f.advance(5*60000);await f.call("step",{session_id:s.id});assert.equal(f.sent.length,1);
+    f.advance(10*60000);await f.call("step",{session_id:s.id});assert.equal(f.sent.length,2);
+    f.advance(41*60000);const r=await f.call("step",{session_id:s.id});
+    assert.equal(r.session.status,"paused");assert.equal(f.sent.length,2);
+});
