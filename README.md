@@ -139,3 +139,5 @@ disabled actions explain the missing prerequisite. See [Dashboard help](docs/DAS
 **Super Smoke:** a standalone exact on/off proposal does not require a meat probe. Owner onsite approval, live chamber, setpoint, model, fault/flags, valid range, and independent read-back still apply.
 
 **Direct chamber setpoint:** exact supervised changes within 165–350°F and effective model limits do not require a meat probe or incremental setpoint ramp; the owner must authorize the displayed proposal onsite. Automatic cook checkpoint bounds are unchanged.
+
+**Keep Warm OFF:** probe-free resume proposal uses corroborated previous chamber temperature, shown for exact owner approval. Once the native resume is independently verified, a different direct temperature can be requested separately.
