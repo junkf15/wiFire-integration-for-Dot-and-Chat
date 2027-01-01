@@ -11,6 +11,7 @@ const fields = {
     probe: ["Probe channel", "Required in probe mode and for standalone Keep Warm ON; not for standalone temperature, Super Smoke Keep Warm OFF or shutdown. Enter the exact channel shown in the probe cards, such as p0 or p1 (1–100 characters). It must be connected and read 32–250°F. Timed mode does not require one."],
     target: ["Probe target", "Enter your chosen internal food temperature in °F. USDA guidelines are advisory, not a software restriction. Not a chamber setting."],
     timed: ["Recipe setpoint", "165–350°F in 5°F steps, within the allowed minimum and maximum and effective model limits. Used only in timed mode."],
+    stages: ["Timed recipe stages", "Optional; up to eight ordered start_at timestamps before finish, each setpoint_f in 5°F steps within the approved range. Normally prepared from the chat recipe; leave blank for a constant setpoint."],
     finish: ["Desired completion", "Required future date and time in your browser's local timezone. Enter the desired end of heating, before resting, not the serving time."],
     expiry: ["Authorization ends", "Required local date/time, at or after finish and no more than 6 hours from now. Expiry stops future adjustments, not the grill."],
     min: ["Allowed minimum", "165–350°F in 5°F steps; no higher than maximum. Include the current native setpoint and recipe setpoint if timed. Keep Warm permission requires 165°F minimum."],

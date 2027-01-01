@@ -157,3 +157,5 @@ the stored schema. Existing cook/adjustment result messages remain authoritative
 recorded outcomes; UI alerts are transient presentation only.
 
 Supervised shutdown audit includes native `mode` in proposal baseline and observed/reconciled result (Cool Down or Shutdown). No schema migration required; these are additional fields within existing JSON.
+
+Cook-session JSON spec now optionally includes normalized timed stage entries (`start_ms`, `setpoint_f`); result may expose `preflight_deferred`, and status computes `next_checkpoint_at`. Old sessions default to constant timed setpoint. Existing directive JSON remains compatible; temperature/smoke directions persist until replaced or cleared. No migration.

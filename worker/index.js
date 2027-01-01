@@ -984,7 +984,7 @@ const tools = [
     },
     {
         name:"prepare_cook_session",
-        description:"Prepare a finite owner-reviewed cook authorization (no action). Probe mode uses user-confirmed meat probe; timed mode only uses owner-approved recipe setpoint and estimated deadline, no claim of doneness. Owner must activate once on private dashboard. Use only while owner onsite.",
+        description:"Prepare a finite owner-reviewed cook authorization (no action). Probe mode uses user-confirmed meat probe; timed mode uses owner-approved recipe setpoint, optional timed stages and estimated deadline, no claim of doneness. Owner must activate once on private dashboard. Use only while owner onsite.",
         inputSchema:{type:"object",properties:{
             grill_id:{type:"string"},mode:{type:"string",enum:["probe","timed"]},
             probe_channel:{type:"string"},target_f:{type:"number",description:"Owner-selected food temperature in °F; guidance is advisory."},
@@ -992,6 +992,7 @@ const tools = [
             expires_at:{type:"string",format:"date-time",description:"No new writes after this time (max six hours)."},
             min_f:{type:"integer",minimum:165,maximum:350},max_f:{type:"integer",minimum:165,maximum:350},
             timed_setpoint_f:{type:"integer",minimum:165,maximum:350},
+            timed_stages:{type:"array",maxItems:8,description:"Optional timed recipe transitions; increasing future timestamps before finish, each within approved setpoint range.",items:{type:"object",properties:{start_at:{type:"string",format:"date-time"},setpoint_f:{type:"integer",minimum:165,maximum:350}},required:["start_at","setpoint_f"],additionalProperties:false}},
             allow_smoke:{type:"boolean"},allow_warm:{type:"boolean"},prefer_smoke:{type:"boolean"},
             confirmed_model:{type:"string"},
         },required:["grill_id","mode","finish_at","expires_at","min_f","max_f","allow_smoke","allow_warm","prefer_smoke"],additionalProperties:false},
@@ -1011,8 +1012,8 @@ const tools = [
     },
     {
         name:"set_cook_direction",
-        description:"Record an explicit owner direction within active cook session. No immediate hardware write; next authorized checkpoint may apply only within envelope. Keep Warm on requires owner's independently verified food doneness; off requires known resume setpoint.",
-        inputSchema:{type:"object",properties:{grill_id:{type:"string"},session_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm"]},value:{type:["number","boolean"]},food_verified:{type:"boolean"},resume_f:{type:"integer",minimum:165,maximum:350}},required:["grill_id","session_id","kind","value"],additionalProperties:false},
+        description:"Record an explicit owner direction within active cook session. Temperature and smoke preference persist until replaced or resume_plan:true; no immediate hardware write. Next authorized checkpoint may apply within envelope. Keep Warm on requires owner's independently verified food doneness; off requires known resume setpoint.",
+        inputSchema:{type:"object",properties:{grill_id:{type:"string"},session_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm","resume_plan"]},value:{type:["number","boolean"]},food_verified:{type:"boolean"},resume_f:{type:"integer",minimum:165,maximum:350}},required:["grill_id","session_id","kind","value"],additionalProperties:false},
         annotations:{readOnlyHint:false,destructiveHint:false},
     },
     {
@@ -1470,6 +1471,7 @@ const page = `<!doctype html>
                     <label for="session-probe">Confirmed probe channel (probe guided only)</label>${fieldHelp("probe")}<input id="session-probe" placeholder="p0" />
                     <label for="session-target">Probe target °F (probe guided only)</label>${fieldHelp("target")}<input id="session-target" type="number" step="any" value="145" />
                     <label for="session-timed">Recipe setpoint °F (timed only)</label>${fieldHelp("timed")}<input id="session-timed" type="number" min="165" max="350" step="5" value="225" />
+                    <details><summary>Optional timed recipe stages</summary><label for="session-stages">Stage starts (JSON, normally prepared in chat)</label>${fieldHelp("stages")}<textarea id="session-stages" placeholder='[]'></textarea><p class="muted">Each stage has start_at (ISO date/time) and setpoint_f. Leave blank for one setpoint.</p></details>
                     <label for="session-finish">Desired cook completion (before rest, local)</label>${fieldHelp("finish")}<input id="session-finish" type="datetime-local" />
                     <label for="session-expiry">Authorization ends (local)</label>${fieldHelp("expiry")}<input id="session-expiry" type="datetime-local" />
                     <label for="session-min">Allowed minimum °F</label>${fieldHelp("min")}<input id="session-min" type="number" min="165" max="350" step="5" value="185" />
@@ -1565,7 +1567,7 @@ const page = `<!doctype html>
             let cookGroups = [], mostRecentActive = false;
             // Changing any input after preview invalidates local approval.
             // The server remains authoritative; refresh status does not apply a command.
-            const sessionInputs=["model","mode","probe","target","timed","finish","expiry","min","max","smoke","prefer-smoke","warm"];
+            const sessionInputs=["model","mode","probe","target","timed","stages","finish","expiry","min","max","smoke","prefer-smoke","warm"];
             const controlInputs=["model","probe","kind","temp","switch"];
             for(const field of sessionInputs){
                 const input=byId("session-"+field);
@@ -1876,7 +1878,7 @@ const page = `<!doctype html>
                 }
                 const s=cookSession?.spec;
                 byId("session-preview").textContent=(sessionEnabled?"Cook control enabled. ":"Cook control disabled. ")+
-                    (s?cookSession.status+" · "+s.mode+" · "+(s.mode==="probe"?"Probe "+s.probe_channel+" target "+s.target_f+"°F":"Recipe "+s.timed_setpoint_f+"°F")+" · "+s.min_f+"–"+s.max_f+"°F · model "+(s.confirmed_model??"account model")+" · finish "+formattedTime(new Date(s.finish_ms).toISOString())+" · expiry "+formattedTime(new Date(s.expires_ms).toISOString())+" · Super Smoke "+(s.allow_smoke?(s.prefer_smoke?"allowed/preferred":"allowed"):"not allowed")+" · Keep Warm "+(s.allow_warm?"allowed":"not allowed")+" · "+(cookSession.result?.message??"No adjustment made."):"No prepared cook.");
+                    (s?cookSession.status+" · "+s.mode+" · "+(s.mode==="probe"?"Probe "+s.probe_channel+" target "+s.target_f+"°F":"Recipe "+s.timed_setpoint_f+"°F")+" · "+s.min_f+"–"+s.max_f+"°F · model "+(s.confirmed_model??"account model")+" · finish "+formattedTime(new Date(s.finish_ms).toISOString())+" · expiry "+formattedTime(new Date(s.expires_ms).toISOString())+" · Super Smoke "+(s.allow_smoke?(s.prefer_smoke?"allowed/preferred":"allowed"):"not allowed")+" · Keep Warm "+(s.allow_warm?"allowed":"not allowed")+(s.timed_stages?.length?" · Stages: "+s.timed_stages.map(x=>formattedTime(new Date(x.start_ms).toISOString())+" → "+x.setpoint_f+"°F").join("; "):"")+(cookSession.direction?" · Owner direction "+cookSession.direction.kind+" → "+cookSession.direction.value:"")+(cookSession.next_checkpoint_at?" · Next eligible checkpoint "+formattedTime(cookSession.next_checkpoint_at):"")+" · "+(cookSession.result?.message??"No adjustment made."):"No prepared cook.");
                 sessionReadiness();
             }
             /**
@@ -1890,7 +1892,7 @@ const page = `<!doctype html>
                     return new Date(ms-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
                 };
                 const values={model:s.confirmed_model??"",mode:s.mode,probe:s.probe_channel??"",
-                    target:s.target_f??"",timed:s.timed_setpoint_f??"",finish:local(s.finish_ms),
+                    target:s.target_f??"",timed:s.timed_setpoint_f??"",stages:s.timed_stages?.length?JSON.stringify(s.timed_stages.map(x=>({start_at:new Date(x.start_ms).toISOString(),setpoint_f:x.setpoint_f}))):"",finish:local(s.finish_ms),
                     expiry:local(s.expires_ms),min:s.min_f,max:s.max_f};
                 for(const [key,value] of Object.entries(values))byId("session-"+key).value=String(value);
                 for(const [key,value] of [["smoke",s.allow_smoke],["prefer-smoke",s.prefer_smoke],["warm",s.allow_warm]])
@@ -1935,7 +1937,11 @@ const page = `<!doctype html>
                     body.mode=byId("session-mode").value;
                     body.probe_channel=byId("session-probe").value.trim();
                     if(body.mode==="probe")body.target_f=requiredNumber("session-target","probe target in °F");
-                    if(body.mode==="timed")body.timed_setpoint_f=requiredNumber("session-timed","timed recipe setpoint (165–350°F, 5°F steps)");
+                    if(body.mode==="timed"){
+                        body.timed_setpoint_f=requiredNumber("session-timed","timed recipe setpoint (165–350°F, 5°F steps)");
+                        const stages=byId("session-stages").value.trim();
+                        if(stages){try{body.timed_stages=JSON.parse(stages);}catch{throw Error("Timed stages must be valid JSON with start_at and setpoint_f.");}}
+                    }
                     body.finish_at=requiredDate("session-finish","desired cook completion");
                     body.expires_at=requiredDate("session-expiry","authorization end");
                     body.min_f=requiredNumber("session-min","allowed minimum (165–350°F, 5°F steps)");
@@ -1963,7 +1969,7 @@ const page = `<!doctype html>
                         spec.confirmed_model!==(body.confirmed_model??null)||
                         spec.allow_smoke!==body.allow_smoke||spec.allow_warm!==body.allow_warm||spec.prefer_smoke!==body.prefer_smoke||
                         (body.mode==="probe"&&(spec.probe_channel!==body.probe_channel||spec.target_f!==body.target_f))||
-                        (body.mode==="timed"&&spec.timed_setpoint_f!==body.timed_setpoint_f))
+                        (body.mode==="timed"&&(spec.timed_setpoint_f!==body.timed_setpoint_f||JSON.stringify(spec.timed_stages??[])!==JSON.stringify((body.timed_stages??[]).map(x=>({start_ms:Date.parse(x.start_at),setpoint_f:x.setpoint_f}))))))
                         throw Error("The prepared plan differs from the requested settings. Check current cook plan before authorizing.");
                     sessionEdited=false;
                 }

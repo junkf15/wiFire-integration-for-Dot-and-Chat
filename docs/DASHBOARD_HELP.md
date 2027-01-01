@@ -80,3 +80,5 @@ server tests exercise finite-cook validation with synthetic samples;
 they do not prove real-device control or a particular phone host.
 
 Choose **Start normal shutdown cycle** under supervised adjustment. Probe, temperature and switch fields are disabled; review the exact proposal and authorize once while onsite. A native Cool Down or Shutdown indication verifies the command, not that the grill is cool. Keep power connected and check the controller until the native cycle completes.
+
+A timed cook can include optional staged setpoints prepared from the chat recipe. The complete stage schedule and next eligible checkpoint appear in the exact plan preview. One active session allows in-range conversation directions and resume-plan with no additional browser approvals, but does not itself start a cloud schedule. A first confirmed no-post passive timestamp failure defers one checkpoint; repeated failure pauses.
