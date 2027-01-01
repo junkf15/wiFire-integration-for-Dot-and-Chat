@@ -135,3 +135,5 @@ Plan/authorization failures display the cause and recovery step next to the cont
 disabled actions explain the missing prerequisite. See [Dashboard help](docs/DASHBOARD_HELP.md).
 
 **Live preflight:** the controller waits passively for a newer device sample when MQTT repeats its previous timestamp. If no valid new frame arrives, the session pauses with the specific refusal and no command is sent. See [supervised controls](docs/SUPERVISED_CONTROLS.md).
+
+**Super Smoke:** a standalone exact on/off proposal does not require a meat probe. Owner onsite approval, live chamber, setpoint, model, fault/flags, valid range, and independent read-back still apply.

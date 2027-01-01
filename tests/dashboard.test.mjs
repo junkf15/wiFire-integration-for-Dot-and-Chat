@@ -384,3 +384,18 @@ test("All editable dashboard and widget fields have adjacent accessible help dis
         assert.match(source,/width:16px; height:16px/);
     }
 });
+
+
+test("standalone smoke preparation omits probe input and disables its field",async()=>{
+    const {document,calls}=await browserFixture();
+    const el=id=>document.getElementById(id);
+    el("control-kind").value="super_smoke";el("control-kind").onchange();
+    el("control-switch").value="false";
+    assert.equal(el("control-probe").disabled,true);
+    await el("control-prepare").onclick();
+    const req=calls.find(c=>c.path==="/supervised-control"&&c.body.action==="prepare");
+    assert.equal(req.body.kind,"super_smoke");assert.equal(req.body.value,false);
+    assert.equal(Object.hasOwn(req.body,"probe_channel"),false);
+    el("control-kind").value="temperature";el("control-kind").onchange();
+    assert.equal(el("control-probe").disabled,false);
+});

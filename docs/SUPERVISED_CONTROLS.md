@@ -36,7 +36,7 @@ Keep all auth credentials and owner-specific IDs out of public source.
    be specifically authorized for a supervised real-hardware trial; absent,
    false or any other value refuses all writes. Merge/deployment approval is
    not approval to enable the trial. Existing live monitoring continues.
-3. Select the account-owned grill and confirmed connected probe channel.
+3. Select the account-owned grill. Confirm a connected probe for temperature or Keep Warm; standalone Super Smoke on/off does not need a probe.
    Choose exactly one adjustment: temperature (Fahrenheit, 5°F increments),
    Super Smoke or Keep Warm (explicit on/off). For Keep Warm off confirm the
    expected native resume setpoint. Choose **Prepare exact adjustment**.
@@ -44,7 +44,7 @@ Keep all auth credentials and owner-specific IDs out of public source.
    no physical command is sent. Prepare replaces any unconsumed prior
    proposal for that grill. If the state already matches, nothing is posted.
 4. Verify the exact displayed proposal, native controller/app state, model
-   feature support, grill/probe condition and alerts. Stay physically onsite.
+   feature support, grill condition, required probe (if any) and alerts. Stay physically onsite.
    For Keep Warm, food must be fully cooked or removed and holding/resume
    conditions must be safe. Check the three confirmation boxes and click
    **Authorize this exact proposal**. Only the authenticated same-origin
@@ -73,7 +73,7 @@ Keep all auth credentials and owner-specific IDs out of public source.
   offline. Current source unit must be Fahrenheit. Require trustworthy
   epoch device clock near receipt, advancing between preparation/preflight
   and readback, trustworthy effective device/model limits and known switch flags.
-- Connected selected probe must report plausibly; connected chamber and
+- For temperature and Keep Warm one-shot changes and probe-guided sessions, the connected selected probe must report plausibly; Super Smoke one-shot toggles do not require a probe. Connected chamber and
   setpoint must be available. Reject recognized positive fault indications,
   substantial chamber/setpoint discrepancy or known pellet level ≤15%.
   Absence of mapped fault indication is not proof that no faults exist.

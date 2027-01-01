@@ -60,7 +60,7 @@ after a failed request. Never blindly retry an uncertain adjustment.
 | Network, sign-in, service error | Check connection/sign-in and current plan/proposal status; verify native state before attempting another write |
 | Checkpoint paused / expired | Read its recorded reason; check native controller before authorizing a new cook |
 
-The single-adjustment proposal needs a confirmed connected probe, a
+The single-adjustment proposal needs a confirmed connected probe for temperature/Keep Warm, but not for Super Smoke. It requires a
 specific setting, 165–350°F in 5°F steps (temperature within 25°F of
 current setpoint) or On/Off; Keep Warm OFF requires known resume
 temperature. Five-minute proposal expiry and native state gates still

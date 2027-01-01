@@ -957,10 +957,10 @@ const tools = [
         inputSchema:{type:"object",properties:{
             grill_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm"]},
             value:{type:["number","boolean"],description:"Temperature in 5°F increments (165–350), or explicit boolean for switch."},
-            probe_channel:{type:"string",description:"User-confirmed connected probe channel."},
+            probe_channel:{type:"string",description:"User-confirmed connected probe channel, required for temperature and Keep Warm; optional for Super Smoke."},
             confirmed_model:{type:"string",description:"Optional exact model independently confirmed by owner; only reviewed manufacturer profile supported and inventory conflicts fail closed."},
             resume_f:{type:"integer",minimum:165,maximum:350,description:"Required expected native resume temperature for Keep Warm OFF."},
-        },required:["grill_id","kind","value","probe_channel"],additionalProperties:false},
+        },required:["grill_id","kind","value"],additionalProperties:false},
         annotations:{readOnlyHint:false,destructiveHint:false},
     },
     {
@@ -1491,7 +1491,7 @@ const page = `<!doctype html>
                     <p class="muted">Experimental single-use controls. No remote ignition or automatic control. Owner must be onsite, confirm native support and exact proposal, and independently verify the result. Trial disabled by default.</p>
                     <label for="control-model">Confirmed native grill model (optional if returned by account)</label>${fieldHelp("model")}
                     <select id="control-model"><option value="">Use verified account model</option><option value="Ironwood XL">Ironwood XL</option></select>
-                    <label for="control-probe">Confirmed connected probe channel</label>${fieldHelp("probe")}
+                    <label for="control-probe">Confirmed probe channel (not needed for Super Smoke)</label>${fieldHelp("probe")}
                     <input id="control-probe" placeholder="Enter the selected probe channel" />
                     <label for="control-kind">Adjustment</label>${fieldHelp("kind")}
                     <select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option></select>
@@ -1504,7 +1504,7 @@ const page = `<!doctype html>
                     <p id="control-preview" class="muted" role="status">No proposal loaded. Preview sends no command.</p>
                     <p id="control-error" class="action-error" role="alert"></p>
                     <p id="control-readiness" class="muted" role="status">Prepare or check an exact proposal to see authorization requirements.</p>
-                    <label><input id="control-confirm" type="checkbox" /> I am onsite, checked the native model, feature, current settings, probe and alerts, and authorize this exact change. For Keep Warm, food is cooked or removed and the resume temperature is safe.</label>${fieldHelp("confirm")}
+                    <label><input id="control-confirm" type="checkbox" /> I am onsite, checked the native model, feature, current settings, any required probe and alerts, and authorize this exact change. For Keep Warm, food is cooked or removed and the resume temperature is safe.</label>${fieldHelp("confirm")}
                     <button id="control-approve" disabled>Authorize this exact proposal</button>
                     <button id="control-apply" disabled>Apply authorized adjustment</button>
                     <button id="control-direct" disabled>Authorize and apply now</button>
@@ -1571,6 +1571,7 @@ const page = `<!doctype html>
             }
             for(const field of controlInputs)byId("control-"+field).onchange=()=>{
                 controlEdited=true; byId("control-confirm").checked=false;
+                byId("control-probe").disabled=byId("control-kind").value==="super_smoke";
                 controlReadiness();
             };
             byId("control-confirm").onchange=()=>controlReadiness();
@@ -2031,7 +2032,7 @@ const page = `<!doctype html>
                 if(action==="prepare"){
                     body.kind=byId("control-kind").value;
                     body.value=body.kind==="temperature"?requiredNumber("control-temp","setpoint (165–350°F, 5°F steps)"):byId("control-switch").value==="true";
-                    body.probe_channel=byId("control-probe").value.trim();
+                    if(body.kind!=="super_smoke")body.probe_channel=byId("control-probe").value.trim();
                     if(byId("control-model").value)body.confirmed_model=byId("control-model").value;
                     if(body.kind==="keep_warm"&&!body.value) body.resume_f=requiredNumber("control-temp","native resume temperature (165–350°F, 5°F steps)");
                     byId("control-confirm").checked=false; controlEdited=true; controlReadiness();
