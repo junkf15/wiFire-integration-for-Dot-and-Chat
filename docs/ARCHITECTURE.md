@@ -35,7 +35,7 @@ Worker ──► Traeger account inventory (GET)
                             get_cook_history (owner/grill filtered)
 ```
 
-The passive telemetry path sends no change to grill settings. A separate gated supervised trial module and fixed typed transport handle only exact onsite-approved actions, with runtime enablement off by default. No raw command, ignition, shutdown or autonomous control.
+The passive telemetry path sends no change to grill settings. A separate gated supervised trial module and fixed typed transport handle only exact onsite-approved actions, with runtime enablement off by default. No raw command, ignition or unbounded autonomous control. Native shutdown is a separate typed, onsite-approved action with mode-based readback.
 
 ## Directory map
 

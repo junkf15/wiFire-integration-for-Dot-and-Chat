@@ -30,32 +30,34 @@ function fixture(enabled=true,hasProbe=true){
             run:async()=>({meta:{changes:Number(stmt.run(...args).changes)}}),
         };}};
     }}};
-    let time=start,setpoint=225,flags={super_smoke:false,keep_warm:false},ambiguous=false,swallow=false,reads=0,nativeResume=null,history=[];
+    let time=start,setpoint=225,mode="Manual Cook",flags={super_smoke:false,keep_warm:false},ambiguous=false,swallow=false,reads=0,nativeResume=null,history=[];
     const sent=[];
     const deps={now:()=>time,readFresh:async()=>{
         time+=2000;reads++;
-        return {snapshot:sample(time,{setpoint_f:setpoint,grill_f:setpoint,...(!hasProbe?{probes:[]}:{}),reported_settings:{...flags,timer_seconds_remaining:null}}),auth:{idToken:"fixture-bearer"}};
+        return {snapshot:sample(time,{mode,setpoint_f:setpoint,grill_f:setpoint,control_observation:{...sample(time).control_observation,model:"Ironwood XL"},...(!hasProbe?{probes:[]}:{}),reported_settings:{...flags,timer_seconds_remaining:null}}),auth:{idToken:"fixture-bearer"}};
     },readHistory:async()=>history,submit:async(id,token,kind,value)=>{
         sent.push({id,token,kind,value});
         if(ambiguous)throw Error("Ambiguous timeout");
         if(!swallow){
-            if(kind==="temperature")setpoint=value;
+            if(kind==="shutdown")mode="Cool Down";
+            else if(kind==="temperature")setpoint=value;
             else {flags={...flags,[kind]:value};if(kind==="keep_warm"&&!value&&nativeResume!==null)setpoint=nativeResume;}
         }
         return true;
     }};
     const call=(action,args,who=owner,browser=false)=>controlAction(action,{grill_id:grill,...args},who,env,deps,browser);
-    return {call,sent,env,advance:ms=>{time+=ms;},override:v=>{setpoint=v;},nativeWarm:(hold,resume,h)=>{setpoint=hold;nativeResume=resume;history=h;flags={super_smoke:false,keep_warm:true};},fail:()=>{ambiguous=true;},ignoreWrite:()=>{swallow=true;},readCount:()=>reads,db};
+    return {call,sent,env,advance:ms=>{time+=ms;},override:v=>{setpoint=v;},nativeWarm:(hold,resume,h)=>{setpoint=hold;nativeResume=resume;history=h;flags={super_smoke:false,keep_warm:true};},fail:()=>{ambiguous=true;},ignoreWrite:()=>{swallow=true;},nativeMode:v=>{mode=v;},readCount:()=>reads,db};
 }
 const approve=(f,id)=>f.call("approve",{plan_id:id,onsite:true,native_checked:true,exact_change:true},owner,true);
 
-test("Typed transport emits only the fixed three adjustments; no raw or ignition/shutdown token",async()=>{
+test("Typed transport emits only four typed adjustments; no raw or ignition token",async()=>{
     assert.equal(encodeAdjustment("temperature",230),"11,230");
     assert.equal(encodeAdjustment("super_smoke",true),"20");
     assert.equal(encodeAdjustment("super_smoke",false),"21");
     assert.equal(encodeAdjustment("keep_warm",true),"18");
     assert.equal(encodeAdjustment("keep_warm",false),"19");
-    for(const [kind,value] of [["temperature",231],["temperature",400],["temperature","225"],["keep_warm","true"],["raw","17"],["ignite",true]])
+    assert.equal(encodeAdjustment("shutdown",true),"17");
+    for(const [kind,value] of [["temperature",231],["temperature",400],["temperature","225"],["keep_warm","true"],["raw","17"],["ignite",true],["shutdown",false],["shutdown","17"]])
         assert.throws(()=>encodeAdjustment(kind,value),/Unsupported/);
     let calls=0;
     await submitAdjustment(grill,"fixture-bearer","temperature",230,async(url,opt)=>{
@@ -285,4 +287,51 @@ test("Keep Warm resume does not guess from sparse, conflicting, stale or invalid
     await assert.rejects(f.call("prepare",{kind:"keep_warm",value:false,resume_f:200}),/does not match/);
     assert.equal(f.sent.length,0);
     await assert.rejects(f.call("prepare",{kind:"keep_warm",value:true}),/connected probe/);
+});
+
+// Shutdown is an owner-initiated native cool-down, never a power cut or
+// an autonomous session action. Check physical-mode evidence, not setpoint.
+test("Shutdown works without probe and immediately after a confirmed adjustment",async()=>{
+    const f=fixture(true,false);
+    const prior=(await f.call("prepare",{kind:"temperature",value:230})).plan;
+    await approve(f,prior.id);
+    await f.call("apply",{plan_id:prior.id});
+    const p=(await f.call("prepare",{kind:"shutdown",value:true,confirmed_model:"Ironwood XL"})).plan;
+    assert.equal(p.requested.probe_channel,null);
+    assert.equal(p.baseline.mode,"Manual Cook");
+    await assert.rejects(f.call("apply",{plan_id:p.id}),/approved/);
+    await approve(f,p.id);
+    const result=(await f.call("apply",{plan_id:p.id})).plan;
+    assert.equal(result.status,"verified");
+    assert.equal(result.result.observed.mode,"Cool Down");
+    assert.deepEqual(f.sent.map(({kind,value})=>[kind,value]),[["temperature",230],["shutdown",true]]);
+    await assert.rejects(f.call("apply",{plan_id:p.id}),/approved/);
+    assert.equal((await f.call("prepare",{kind:"shutdown",value:true})).plan,null);
+    assert.equal(f.sent.length,2);
+});
+test("Shutdown verifies only fresh explicit native cooldown states, independent of probe and setpoint",()=>{
+    const plan=parseAdjustment({grill_id:grill,kind:"shutdown",value:true,confirmed_model:"Ironwood XL"});
+    const obs={...sample(start).control_observation,model:"Ironwood XL"};
+    const before=sample(start,{probes:[],setpoint_f:450,grill_f:550,pellets_pct:0,reported_settings:{super_smoke:null,keep_warm:true},control_observation:obs});
+    assert.equal(validateAdjustment(plan,before,start),false);
+    const later=start+2000;
+    const after=sample(later,{mode:"Cool Down",setpoint_f:null,grill_f:null,probes:[],control_observation:{...obs,device_at:new Date(later).toISOString()}});
+    assert.equal(verifiedReadback(plan,before,after,later),true);
+    assert.equal(verifiedReadback(plan,before,{...after,mode:"Shutdown"},later),true);
+    for(const bad of [{mode:"Sleeping"},{mode:"Idle"},{mode:"Manual Cook"},{connected:false},{control_observation:obs}]){
+        assert.equal(verifiedReadback(plan,before,{...after,...bad},later),false);
+    }
+    assert.throws(()=>validateAdjustment({...plan,session_id:"fixture"},before,start),/Shutdown trial/);
+    assert.throws(()=>validateAdjustment(plan,{...before,control_observation:{...obs,model:"Unknown"}},start),/Ironwood XL/);
+    assert.throws(()=>validateAdjustment(plan,{...before,mode:"Igniting"},start),/Manual Cook/);
+});
+test("Shutdown acknowledgement without cooldown remains uncertain; only independent reconciliation, no repeat",async()=>{
+    const f=fixture(true,false);const p=(await f.call("prepare",{kind:"shutdown",value:true})).plan;
+    await approve(f,p.id);f.ignoreWrite();
+    const r=(await f.call("apply",{plan_id:p.id})).plan;
+    assert.equal(r.status,"uncertain");assert.equal(f.sent.length,1);
+    await assert.rejects(f.call("prepare",{kind:"shutdown",value:true}),/uncertain/);
+    f.nativeMode("Cool Down");
+    const confirmed=(await f.call("reconcile",{plan_id:p.id})).plan;
+    assert.equal(confirmed.status,"verified");assert.equal(confirmed.result.reconciled.mode,"Cool Down");assert.equal(f.sent.length,1);
 });

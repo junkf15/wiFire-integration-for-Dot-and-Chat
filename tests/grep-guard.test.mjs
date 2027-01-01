@@ -41,6 +41,8 @@ test("grep gates accept only the narrow supervised transport", () => {
 });
 // Purpose: For each injected fixture, expect the guard to fail and never echo the actual suspicious line.
 for (const [name, bad] of [
+    ["unapproved shutdown token", 'function fake(){return "17";}'],
+    ["ignition token", 'function fake(){return "10";}'],
     ["command endpoint", 'fetch("/commands");'],
     ["TLS bypass", "const insecure={rejectUnauthorized:false};"],
     ["literal password", 'const auth={PASSWORD:"fixture-password"};'],

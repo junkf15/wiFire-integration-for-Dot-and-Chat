@@ -28,8 +28,10 @@ reject_matches() {
 # Every other production source must reject generic or dangerous methods.
 mapfile -t nontransport < <(find worker -maxdepth 1 -name '*.js' ! -name control-transport.js | sort)
 reject_matches "No unapproved command endpoint or generic method" '(/commands([/"?]|$)|send_command|shutdown_grill|set_temperature|set_probe_temperature|remote_ignit)' "${nontransport[@]}"
-reject_matches "No ignition, shutdown or generic raw command method" '(send_command|shutdown_grill|set_probe_temperature|remote_ignit|return[[:space:]]+"(10|17|90)"|command[[:space:]]*:[[:space:]]*(args|body)\.)' worker/*.js
+reject_matches "No ignition or generic raw command method" '(send_command|shutdown_grill|set_probe_temperature|remote_ignit|return[[:space:]]+"(10|90)"|command[[:space:]]*:[[:space:]]*(args|body)\.)' worker/*.js
+reject_matches "No shutdown token outside approved typed transport" 'return[[:space:]]+"17"' "${nontransport[@]}"
 test -s worker/control-transport.js
+test "$(grep -Fc 'if (kind === "shutdown" && value === true) return "17";' worker/control-transport.js)" = 1
 test "$(grep -Fc '/commands' worker/control-transport.js)" = 1
 grep -Fq 'encodeAdjustment(kind, value)' worker/control-transport.js
 reject_matches "No TLS verification bypass" 'rejectUnauthorized[[:space:]]*:[[:space:]]*false|CERT_NONE|check_hostname[[:space:]]*=[[:space:]]*False|NODE_TLS_REJECT_UNAUTHORIZED' worker/*.js

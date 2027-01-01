@@ -78,3 +78,5 @@ failures get a recovery message. No schema or database migration is
 required. Mock browser tests exercise the actual embedded script and
 server tests exercise finite-cook validation with synthetic samples;
 they do not prove real-device control or a particular phone host.
+
+Choose **Start normal shutdown cycle** under supervised adjustment. Probe, temperature and switch fields are disabled; review the exact proposal and authorize once while onsite. A native Cool Down or Shutdown indication verifies the command, not that the grill is cool. Keep power connected and check the controller until the native cycle completes.

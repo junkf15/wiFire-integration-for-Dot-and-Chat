@@ -263,7 +263,7 @@ Sample error:
 | Change chamber setpoint | Gated supervised trial, disabled by default | Exact onsite browser-approved proposal; no hardware verification yet |
 | Set probe alert/target or cooking timer | **Not implemented** | Unsupported tool; user adjusts in native app |
 | Toggle Super Smoke or Keep Warm | Gated supervised trial, disabled by default | Exact onsite browser-approved proposal; no hardware verification yet |
-| Shutdown | **Not implemented** | User uses native app or controls |
+| Normal shutdown cycle | Gated supervised trial, disabled by default | Explicit onsite authorization; verify native Cool Down or Shutdown mode |
 | Remote ignition | **Not supported or planned** | Physical start only |
 | Automatically hit a finish time | **Advisory only** | Estimate from actual observations; no grill changes |
 
@@ -282,7 +282,7 @@ routes delegate /grills to list_grills, /snapshot to get_live_snapshot, and
 change to the MCP machine-readable contract is needed. On reload the page shows
 local history without fetching fresh telemetry; a successful new sign-in with a
 single grill requests one sample. Manual refresh requests the next fresh
-observation. The UI never exposes or sends device setting changes.
+observation. The dashboard exposes the separately gated owner-approved one-shot controls; the in-chat widget can prepare only.
 
 ## 7. open_cook_dashboard and in-chat persistence
 
@@ -361,7 +361,7 @@ Read-only monitoring remains independent. Write-trial runtime flag
 `WIFIRE_SUPERVISED_CONTROL` is disabled by default. After separate owner
 authorization to trial physical changes, prepare the exact requested action
 via `prepare_grill_adjustment` (grill_id, kind = temperature/super_smoke/
-keep_warm, value = Fahrenheit integer or boolean, probe_channel required for Keep Warm ON (optional for standalone chamber temperature, Super Smoke, and Keep Warm OFF), resume_f optional for Keep Warm OFF when a corroborated previous setpoint can be inferred). A fresh state and owner-scoped five-minute
+keep_warm/shutdown, value = Fahrenheit integer or boolean (true only for shutdown), probe_channel required for Keep Warm ON (optional for standalone chamber temperature, Super Smoke, and Keep Warm OFF), resume_f optional for Keep Warm OFF when a corroborated previous setpoint can be inferred). A fresh state and owner-scoped five-minute
 proposal are returned; no write. Read status via `get_grill_adjustment`.
 Only the authenticated private webpage allows onsite owner to authorize
 that exact action. The assistant must never approve or impersonate the owner.
@@ -369,7 +369,7 @@ After explicit owner authorization and request to execute, call
 `apply_grill_adjustment` (grill_id, plan_id) once. A matching actual
 independent later state is "verified"; "uncertain" means use native app,
 never retry. `revoke_grill_adjustment` cancels an unconsumed proposal.
-No ignition, shutdown, arbitrary commands, global or autonomous control.
+No ignition, arbitrary commands, global or autonomous control. Shutdown is a separate one-shot proposal, never part of an automatic session.
 For exact bounds and live acceptance see [supervised controls](docs/SUPERVISED_CONTROLS.md).
 
 If raw WiFIRE limits are missing or zero, use only the exact independently
@@ -419,3 +419,7 @@ Control preflight may wait up to 65 seconds for a strictly newer non-retained co
 Preflight uses short, independent passive MQTT subscriptions with six-second backoff, bounded by ten reads and a 65-second sample-acceptance window (an in-flight read may finish after the deadline, but that sample is rejected). A short-lived upstream socket no longer requires another owner approval; only the read path repeats. A newer valid device timestamp remains mandatory, and no command is retried. Authentication, subscription and unknown failures fail closed.
 
 Keep Warm OFF may infer the prior setpoint from a verified native value, recent verified enable, or two agreeing pre-hold device samples with contiguous valid manual-cook history (10-minute maximum gap). The proposal displays that expected resume and must be explicitly authorized onsite. A different desired chamber setpoint can be prepared only after the resumed state is independently verified.
+
+### Normal shutdown cycle
+
+Prepare `{"grill_id":"example-grill","kind":"shutdown","value":true,"confirmed_model":"Ironwood XL"}` only on an explicit owner request. No probe, temperature, or switch input is required. The validated model and current Manual Cook mode are required. If a cook session is active, stop it first (that stops future adjustments, not the grill). An exact pending proposal requires one onsite owner authorization, then apply once. Direct verified active cooldown is reported in `result.observed.mode`, or `result.reconciled.mode` after delayed independent verification. Only Cool Down or Shutdown qualifies; never infer completion from failed connection, Idle, or Sleeping alone. No retry if uncertain. Allow the native fan to finish and verify completion on the controller before disconnecting power. No remote ignition.
