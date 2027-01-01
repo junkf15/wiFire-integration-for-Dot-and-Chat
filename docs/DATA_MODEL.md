@@ -155,3 +155,5 @@ No credential data. Individual writes continue using control_plans audit
 Field help, browser readiness and sanitized validation messages do not modify
 the stored schema. Existing cook/adjustment result messages remain authoritative
 recorded outcomes; UI alerts are transient presentation only.
+
+Supervised shutdown audit includes native `mode` in proposal baseline and observed/reconciled result (Cool Down or Shutdown). No schema migration required; these are additional fields within existing JSON.

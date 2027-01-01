@@ -954,10 +954,10 @@ const tools = [
     },
     {
         name: "prepare_grill_adjustment",
-        description: "Prepare ONE exact supervised temperature or Super Smoke/Keep Warm adjustment. Re-reads actual state and creates a five-minute proposal; cannot perform a physical write. Owner must approve exact proposal onsite on private dashboard. No automatic control or ignition.",
+        description: "Prepare ONE exact supervised temperature, Super Smoke/Keep Warm adjustment, or normal shutdown cycle. Re-reads actual state and creates a five-minute proposal; cannot perform a physical write. Owner must approve exact proposal onsite on private dashboard. No automatic control or ignition.",
         inputSchema:{type:"object",properties:{
-            grill_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm"]},
-            value:{type:["number","boolean"],description:"Temperature in 5°F increments (165–350), or explicit boolean for switch."},
+            grill_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm","shutdown"]},
+            value:{type:["number","boolean"],description:"Temperature in 5°F increments (165–350), explicit boolean for switch, or true for native shutdown."},
             probe_channel:{type:"string",description:"User-confirmed connected probe channel, required for Keep Warm ON; optional for exact chamber temperature, Super Smoke, and Keep Warm OFF."},
             confirmed_model:{type:"string",description:"Optional exact model independently confirmed by owner; only reviewed manufacturer profile supported and inventory conflicts fail closed."},
             resume_f:{type:"integer",minimum:165,maximum:350,description:"Optional expected native resume temperature for Keep Warm OFF; inferred from recent corroborated grill state if omitted."},
@@ -966,7 +966,7 @@ const tools = [
     },
     {
         name: "apply_grill_adjustment",
-        description: "Submit ONE exact owner-approved, unexpired supervised proposal, ONLY when the owner expressly requests execution and is onsite. May change actual grill heat/settings. Returns independent read-back status; uncertain means check native controller, never retry automatically. No ignition, shutdown or autonomous cook control.",
+        description: "Submit ONE exact owner-approved, unexpired supervised proposal, ONLY when the owner expressly requests execution and is onsite. May change actual grill heat/settings. Returns independent read-back status; uncertain means check native controller, never retry automatically. Normal shutdown requires exact approval; never ignite or autonomously control a cook.",
         inputSchema:{type:"object",properties:{grill_id:{type:"string"},plan_id:{type:"string"}},required:["grill_id","plan_id"],additionalProperties:false},
         annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:true},
     },
@@ -1495,7 +1495,7 @@ const page = `<!doctype html>
                     <label for="control-probe">Confirmed probe channel (Keep Warm ON only)</label>${fieldHelp("probe")}
                     <input id="control-probe" placeholder="Enter the selected probe channel" />
                     <label for="control-kind">Adjustment</label>${fieldHelp("kind")}
-                    <select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option></select>
+                    <select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option><option value="shutdown">Start normal shutdown cycle</option></select>
                     <label for="control-temp">Setpoint °F (Keep Warm OFF resumes previous setting)</label>${fieldHelp("temp")}
                     <input id="control-temp" type="number" min="165" max="350" step="5" value="225" />
                     <label for="control-switch">Requested switch state</label>${fieldHelp("toggle")}
@@ -1505,7 +1505,7 @@ const page = `<!doctype html>
                     <p id="control-preview" class="muted" role="status">No proposal loaded. Preview sends no command.</p>
                     <p id="control-error" class="action-error" role="alert"></p>
                     <p id="control-readiness" class="muted" role="status">Prepare or check an exact proposal to see authorization requirements.</p>
-                    <p class="muted">For temperature, Super Smoke, or Keep Warm OFF, tapping Authorize confirms that you are onsite, have checked native model, feature, current settings and alerts, and approve the exact displayed proposal.</p>
+                    <p class="muted">For temperature, Super Smoke, Keep Warm OFF, or normal shutdown, tapping Authorize confirms that you are onsite, have checked native model, feature, current settings and alerts, and approve the exact displayed proposal.</p>
                     <label><input id="control-confirm" type="checkbox" /> For Keep Warm ON or uncertain outcome acknowledgement: I am onsite, checked native model, required probe, settings and alerts; food is cooked or removed and any resume temperature is safe.</label>${fieldHelp("confirm")}
                     <button id="control-approve" disabled>Authorize this exact proposal</button>
                     <button id="control-apply" disabled>Apply authorized adjustment</button>
@@ -1571,10 +1571,10 @@ const page = `<!doctype html>
                 const input=byId("session-"+field);
                 input.oninput=input.onchange=()=>{sessionEdited=true;sessionReadiness();};
             }
-            byId("control-probe").disabled=byId("control-kind").value!=="keep_warm"||byId("control-switch").value!=="true";
+            byId("control-temp").disabled=byId("control-kind").value!=="temperature"; byId("control-switch").disabled=byId("control-kind").value==="temperature"||byId("control-kind").value==="shutdown"; byId("control-probe").disabled=byId("control-kind").value!=="keep_warm"||byId("control-switch").value!=="true";
             for(const field of controlInputs)byId("control-"+field).onchange=()=>{
                 controlEdited=true; byId("control-confirm").checked=false;
-                byId("control-probe").disabled=byId("control-kind").value!=="keep_warm"||byId("control-switch").value!=="true";
+                byId("control-temp").disabled=byId("control-kind").value!=="temperature"; byId("control-switch").disabled=byId("control-kind").value==="temperature"||byId("control-kind").value==="shutdown"; byId("control-probe").disabled=byId("control-kind").value!=="keep_warm"||byId("control-switch").value!=="true";
                 controlReadiness();
             };
             byId("control-confirm").onchange=()=>controlReadiness();
@@ -2005,7 +2005,7 @@ const page = `<!doctype html>
                 }
                 const p=controlPlan, req=p?.requested;
                 byId("control-preview").textContent=(trialEnabled?"Supervised trial enabled. ":"Supervised trial disabled. ")+
-                    (p?("Proposal "+p.status+": "+req.kind+" → "+String(req.value)+
+                    (p?("Proposal "+p.status+": "+(req.kind==="shutdown"?"Start native shutdown cycle":req.kind+" → "+String(req.value))+
                         (req.kind==="keep_warm"&&!req.value?" (resume "+req.resume_f+"°F)":"")+
                         " · "+(p.baseline.control_observation?.model??"Model unspecified")+" · limits: "+(p.baseline.control_observation?.limit_source??"unknown")+" · expires "+formattedTime(p.expires_at)+" · "+(p.result?.message??"No command sent.")):(result.note??"No proposal."));
                 controlReadiness();
@@ -2014,7 +2014,7 @@ const page = `<!doctype html>
             function controlReadiness(){
                 const p=controlPlan, status=p?.status;
                 const expired=!!p&&Date.now()>=Date.parse(p.expires_at);
-                const singleClick=["temperature","super_smoke"].includes(p?.requested?.kind)||(p?.requested?.kind==="keep_warm"&&p.requested.value===false);
+                const singleClick=["temperature","super_smoke","shutdown"].includes(p?.requested?.kind)||(p?.requested?.kind==="keep_warm"&&p.requested.value===false);
                 byId("control-readiness").textContent=!select.value?"Choose a grill first.":!p?"Prepare or check an exact proposal.":
                     ["uncertain","executing"].includes(status)?"Check the native controller. Never retry an unresolved write; acknowledge only after verifying onsite.":
                     expired?"Proposal expired. Prepare a new one.":
@@ -2035,7 +2035,7 @@ const page = `<!doctype html>
                 const body={grill_id:select.value,action};
                 if(action==="prepare"){
                     body.kind=byId("control-kind").value;
-                    body.value=body.kind==="temperature"?requiredNumber("control-temp","setpoint (165–350°F, 5°F steps)"):byId("control-switch").value==="true";
+                    body.value=body.kind==="shutdown"?true:body.kind==="temperature"?requiredNumber("control-temp","setpoint (165–350°F, 5°F steps)"):byId("control-switch").value==="true";
                     if(body.kind==="keep_warm"&&body.value===true)body.probe_channel=byId("control-probe").value.trim();
                     if(byId("control-model").value)body.confirmed_model=byId("control-model").value;
                     // Keep Warm OFF gets the previously observed setpoint from
@@ -2048,7 +2048,7 @@ const page = `<!doctype html>
                     body.plan_id=controlPlan.id;
                     // A deliberate click on the exact proposal authorization is
                     // the owner's onsite confirmation for chamber-only changes.
-                    const singleClick=action==="approve"&&(["temperature","super_smoke"].includes(controlPlan.requested?.kind)||(controlPlan.requested?.kind==="keep_warm"&&controlPlan.requested.value===false));
+                    const singleClick=action==="approve"&&(["temperature","super_smoke","shutdown"].includes(controlPlan.requested?.kind)||(controlPlan.requested?.kind==="keep_warm"&&controlPlan.requested.value===false));
                     body.onsite=body.native_checked=body.exact_change=singleClick||byId("control-confirm").checked===true;
                 }
                 const result=await api("/supervised-control",body);

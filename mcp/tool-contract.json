@@ -707,10 +707,11 @@
             },
             "caveats": [
                 "Confirm required probe (Keep Warm only), feature, and exact action; no generic command argument.",
-                "Owner must authorize in private dashboard; source merge is not authorization."
+                "Owner must authorize in private dashboard; source merge is not authorization.",
+                "Shutdown is a separate explicit onsite Ironwood XL proposal, value true only, no probe; never a power cut or cook-session action."
             ],
             "name": "prepare_grill_adjustment",
-            "description": "Prepare ONE exact supervised temperature or Super Smoke/Keep Warm adjustment. Re-reads actual state and creates a five-minute proposal; cannot perform a physical write. Owner must approve exact proposal onsite on private dashboard. No automatic control or ignition.",
+            "description": "Prepare ONE exact supervised temperature, Super Smoke/Keep Warm adjustment, or normal shutdown cycle. Re-reads actual state and creates a five-minute proposal; cannot perform a physical write. Owner must approve exact proposal onsite on private dashboard. No automatic control or ignition.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -722,7 +723,8 @@
                         "enum": [
                             "temperature",
                             "super_smoke",
-                            "keep_warm"
+                            "keep_warm",
+                            "shutdown"
                         ]
                     },
                     "value": {
@@ -730,7 +732,7 @@
                             "number",
                             "boolean"
                         ],
-                        "description": "Temperature in 5°F increments (165–350), or explicit boolean for switch."
+                        "description": "Temperature in 5°F increments (165–350), explicit boolean for switch, or true for native shutdown."
                     },
                     "probe_channel": {
                         "type": "string",
@@ -858,10 +860,10 @@
             "caveats": [
                 "Example is synthetic, not actual hardware acceptance.",
                 "Only call after owner onsite explicit browser approval of exact one-shot plan and explicit execution request.",
-                "No unattended or automatic heating, no ignition, no shutdown."
+                "No unattended or automatic heating or ignition. Shutdown verification requires fresh native Cool Down or Shutdown mode, not offline or proof of completed cooldown."
             ],
             "name": "apply_grill_adjustment",
-            "description": "Submit ONE exact owner-approved, unexpired supervised proposal, ONLY when the owner expressly requests execution and is onsite. May change actual grill heat/settings. Returns independent read-back status; uncertain means check native controller, never retry automatically. No ignition, shutdown or autonomous cook control.",
+            "description": "Submit ONE exact owner-approved, unexpired supervised proposal, ONLY when the owner expressly requests execution and is onsite. May change actual grill heat/settings. Returns independent read-back status; uncertain means check native controller, never retry automatically. Normal shutdown requires exact approval; never ignite or autonomously control a cook.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1905,10 +1907,6 @@
     "unavailableOperations": [
         {
             "operation": "change probe target or timer",
-            "status": "not implemented"
-        },
-        {
-            "operation": "shutdown",
             "status": "not implemented"
         },
         {

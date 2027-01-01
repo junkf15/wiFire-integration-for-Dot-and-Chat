@@ -49,7 +49,7 @@ command, indefinite permission, unattended heating, or emergency safety logic.
    bypasses the approved range, step, dwell, time, verification or fault rules.
    Stop and create a new authorization if materially changing the envelope.
 7. Revoke the session to stop future adjustments. Native physical controls
-   override software; use manufacturer-native shutdown for the grill.
+   override software; use manufacturer-native shutdown for the grill, or separately prepare and approve the normal shutdown one-shot after revoking the active cook session. No session can initiate shutdown.
    Stopping a cook session does not shut down or reverse an in-flight action.
 
 ## Deterministic controller

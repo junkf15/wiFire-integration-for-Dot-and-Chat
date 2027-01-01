@@ -46,7 +46,7 @@ export function parseAdjustment(args,timedSession=false) {
     // a food endpoint. Keep Warm ON retains its connected-probe requirement.
     if (!timedSession && kind==="keep_warm" && value===true && !validProbe)
         throw new ControlRefusal("Select a connected probe explicitly. Enter the exact channel from live probe cards (1–100 characters).");
-    try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment. Choose Temperature (165–350°F in 5°F steps), or Super Smoke/Keep Warm with On or Off."); }
+    try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment. Choose Temperature (165–350°F in 5°F steps), Super Smoke/Keep Warm with On or Off, or Shutdown with true."); }
     if (kind === "keep_warm" && value === false && resume_f!==undefined && resume_f!==null &&
         (!Number.isInteger(resume_f) || resume_f < 165 || resume_f > 350 || resume_f % 5 !== 0))
         throw new ControlRefusal("Confirm the expected native cooking temperature before resuming from Keep Warm: 165–350°F in 5°F steps, matching the native resume setting.");
@@ -66,6 +66,22 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
     const obs = snapshot?.control_observation ?? {};
     const flags = snapshot?.reported_settings ?? {};
     const t = Date.parse(snapshot?.received_at), device = Date.parse(obs.device_at);
+    // Orderly shutdown never heats the grill and must not depend on food,
+    // pellet level, switch flags, or a cooking setpoint. Use only fresh
+    // authenticated telemetry for the specific reviewed Ironwood XL model.
+    if(plan.kind==="shutdown"){
+        if(plan.value!==true||plan.session_id||!snapshot?.connected||obs.model!=="Ironwood XL"||
+            obs.reported_fault!==false||!fresh(t)||t>now+1000||now-t>30000||
+            !fresh(device)||device>now+10000||now-device>120000)
+            throw new ControlRefusal("Shutdown trial needs the exact Ironwood XL and fresh fault-free native state. Use the native shutdown control if unavailable.");
+        if(baseline&&(obs.model!==baseline.control_observation?.model||
+            device<=Date.parse(baseline.control_observation?.device_at)))
+            throw new ControlRefusal("Device clock did not advance or model changed. Use native shutdown.");
+        if(["Cool Down","Shutdown","Sleeping","Idle"].includes(snapshot.mode))return true;
+        if(snapshot.mode!=="Manual Cook"||(baseline&&snapshot.mode!==baseline.mode))
+            throw new ControlRefusal("Shutdown trial requires active Manual Cook. Use the native shutdown control for other modes.");
+        return false;
+    }
     if (!snapshot?.connected || snapshot.mode !== "Manual Cook" || snapshot.reported_units !== "F" ||
         !fresh(t) || t > now + 1000 || now - t > 30000 ||
         !fresh(device) || device > now + 10000 || now - device > 120000 ||
@@ -160,6 +176,15 @@ export function inferResumeFromHistory(snapshot,history){
  */
 export function verifiedReadback(plan, before, after, now = Date.now()) {
     try {
+        // Only an advancing native Cool Down or Shutdown state confirms
+        // this command; offline or sleeping alone is not proof of completion.
+        if(plan.kind==="shutdown"){
+            const received=Date.parse(after?.received_at),device=Date.parse(after?.control_observation?.device_at);
+            return after?.connected===true&&["Cool Down","Shutdown"].includes(after.mode)&&
+                after.control_observation?.model===before.control_observation?.model&&
+                after.control_observation?.reported_fault===false&&fresh(received)&&received<=now+1000&&now-received<=30000&&
+                fresh(device)&&device>Date.parse(before.control_observation?.device_at)&&Math.abs(now-device)<=120000;
+        }
         if (!after?.connected || after.mode !== "Manual Cook" || after.reported_units !== "F" ||
             !fresh(after.grill_f) || !fresh(after.setpoint_f) || after.setpoint_f<165 || after.setpoint_f>350 ||
             after.control_observation?.reported_fault !== false ||
@@ -188,7 +213,7 @@ function publicPlan(row, enabled, now) {
     const plan = JSON.parse(row.proposal), baseline = JSON.parse(row.baseline);
     return {enabled, plan:{id:row.plan_id,status:["pending","approved"].includes(row.status)&&row.expires_ms<=now?"expired":row.status,
         expires_at:new Date(row.expires_ms).toISOString(),requested:plan,
-        baseline:{received_at:baseline.received_at,setpoint_f:baseline.setpoint_f,reported_settings:baseline.reported_settings,control_observation:baseline.control_observation},
+        baseline:{received_at:baseline.received_at,mode:baseline.mode,setpoint_f:baseline.setpoint_f,reported_settings:baseline.reported_settings,control_observation:baseline.control_observation},
         result:row.result?JSON.parse(row.result):null}};
 }
 
@@ -216,7 +241,10 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
     }
     if (action==="prepare") {
         const plan=parseAdjustment(args,sessionAuthority&&deps.timedMode===true);
-        if(sessionAuthority)plan.session_id=deps.sessionId;
+        if(sessionAuthority){
+            if(plan.kind==="shutdown")throw new ControlRefusal("Shutdown is not a cook-session direction.");
+            plan.session_id=deps.sessionId;
+        }
         const previous=await latest();
         if (previous && ["executing","uncertain"].includes(previous.status))
             throw new ControlRefusal("Prior adjustment outcome is uncertain or in progress. Check native controller before clearing.");
@@ -236,7 +264,7 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
                 throw new ControlRefusal("Requested resume temperature does not match the observed previous setpoint. First authorize the actual native resume temperature, then request a separate exact setpoint if needed.");
             plan.resume_f=observed;
         }
-        if (validateAdjustment(plan,snapshot,preparedAt)) return {enabled,plan:null,note:"Already at requested setting. No command necessary."};
+        if (validateAdjustment(plan,snapshot,preparedAt)) return {enabled,plan:null,note:plan.kind==="shutdown"?"Native mode already indicates inactive or cooling; no command sent. Check the controller for actual cooldown completion.":"Already at requested setting. No command necessary."};
         // Replacing an unconsumed proposal revokes it. An atomic unique
         // partial index prevents a concurrent second active proposal.
         await env.DB.prepare("UPDATE control_plans SET status='cancelled' WHERE user_id=? AND grill_id=? AND status IN ('pending','approved')").bind(owner,id).run();
@@ -262,9 +290,9 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
         const {snapshot:after}=await deps.readFresh(id,plan.confirmed_model);
         if(Date.parse(after.received_at)>Date.parse(prior.observed?.received_at??before.received_at)&&
             verifiedReadback(plan,before,after,deps.now?.()??Date.now())){
-            const reconciled={received_at:after.received_at,setpoint_f:after.setpoint_f,reported_settings:after.reported_settings};
+            const reconciled={received_at:after.received_at,mode:after.mode,setpoint_f:after.setpoint_f,reported_settings:after.reported_settings};
             await env.DB.prepare("UPDATE control_plans SET status='verified',result=? WHERE user_id=? AND grill_id=? AND plan_id=? AND status='uncertain'")
-                .bind(JSON.stringify({...prior,reconciled,message:"Delayed fresh read-back matches acknowledged request. No command resent."}),owner,id,row.plan_id).run();
+                .bind(JSON.stringify({...prior,reconciled,message:plan.kind==="shutdown"?"Native cooldown/shutdown mode verified on delayed read-back. Leave power connected until the cycle finishes.":"Delayed fresh read-back matches acknowledged request. No command resent."}),owner,id,row.plan_id).run();
         }
         return publicPlan(await exact(),enabled,deps.now?.()??Date.now());
     }
@@ -299,7 +327,7 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
     // Claim a single-use lock before any physical action. Deny if any earlier
     // execution is unresolved or any attempt was within the dwell period.
     const claimed=await env.DB.prepare("UPDATE control_plans SET status='executing',attempt_ms=? WHERE user_id=? AND grill_id=? AND plan_id=? AND status='approved' AND expires_ms>? AND NOT EXISTS (SELECT 1 FROM control_plans p WHERE p.user_id=? AND p.grill_id=? AND p.plan_id<>? AND (p.status IN ('executing','uncertain') OR p.attempt_ms>?))")
-        .bind(now,owner,id,row.plan_id,now,owner,id,row.plan_id,now-DWELL_MS).run();
+        .bind(now,owner,id,row.plan_id,now,owner,id,row.plan_id,plan.kind==="shutdown"?now+1:now-DWELL_MS).run();
     if(claimed.meta?.changes!==1)throw new ControlRefusal("Another adjustment, unresolved outcome or minimum dwell blocks this request. Wait at least two minutes and check proposal/native status; never resend an uncertain command.");
     let status,result,mayHaveSent=false,acknowledged=false,preflight=null;
     try {
@@ -322,8 +350,8 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
         acknowledged=true;
         const {snapshot:after}=await deps.readFresh(id,plan.confirmed_model);
         status=verifiedReadback(plan,snapshot,after,deps.now?.()??Date.now())?"verified":"uncertain";
-        result={acknowledged:true,preflight:snapshot,message:status==="verified"?"Requested setting independently reported after the write. Check native controller.":"Write acknowledgement received, but matching fresh read-back not confirmed. Check native controller; no retry.",
-            observed:{received_at:after.received_at,setpoint_f:after.setpoint_f,reported_settings:after.reported_settings}};
+        result={acknowledged:true,preflight:snapshot,message:status==="verified"?(plan.kind==="shutdown"?"Native cooldown/shutdown mode verified. Leave power connected and let the cycle finish.":"Requested setting independently reported after the write. Check native controller."):"Write acknowledgement received, but matching fresh read-back not confirmed. Check native controller; no retry.",
+            observed:{received_at:after.received_at,mode:after.mode,setpoint_f:after.setpoint_f,reported_settings:after.reported_settings}};
     }catch(e){
         status=mayHaveSent?"uncertain":"rejected";
         // Only locally defined refusal messages can be exposed, never raw

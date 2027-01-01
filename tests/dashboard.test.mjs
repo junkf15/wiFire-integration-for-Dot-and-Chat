@@ -432,3 +432,27 @@ test("Keep Warm OFF proposal infers resume, no probe or manual field, one exact 
     assert.equal(el("control-probe").disabled,true);assert.equal(el("control-approve").disabled,false);
     await el("control-approve").onclick();assert.equal(calls.filter(c=>c.body.action==="approve").length,1);
 });
+
+test("Normal shutdown proposal disables unrelated fields and needs one owner authorization",async()=>{
+    let plan={id:"fixture-shutdown",status:"pending",requested:{kind:"shutdown",value:true},expires_at:new Date(Date.now()+300000).toISOString(),baseline:{control_observation:{model:"Ironwood XL"}}};
+    const {document,calls}=await browserFixture({controlResponse:body=>{
+        if(body.action==="prepare"){
+            assert.equal(body.kind,"shutdown");assert.equal(body.value,true);
+            assert.equal(Object.hasOwn(body,"probe_channel"),false);
+            assert.equal(Object.hasOwn(body,"resume_f"),false);
+        }
+        if(body.action==="approve"){assert.equal(body.onsite,true);assert.equal(body.exact_change,true);plan={...plan,status:"approved"};}
+        return new Response(JSON.stringify({enabled:true,plan}));
+    }});
+    const el=id=>document.getElementById(id);
+    el("control-kind").value="shutdown";el("control-kind").onchange();
+    assert.equal(el("control-probe").disabled,true);
+    assert.equal(el("control-temp").disabled,true);
+    assert.equal(el("control-switch").disabled,true);
+    await el("control-prepare").onclick();
+    assert.match(el("control-preview").textContent,/Start native shutdown cycle/);
+    assert.equal(el("control-approve").disabled,false);
+    await el("control-approve").onclick();
+    assert.equal(calls.filter(c=>c.body.action==="approve").length,1);
+    assert.equal(calls.filter(c=>c.body.action==="apply").length,0);
+});

@@ -26,12 +26,12 @@ control is available. A source merge is not authorization for a physical action.
   range; determine capability and prerequisites first, report actual read-back.
 - **Keep Warm:** only with owner authorization, prerequisite state and verified
   allowed operating conditions; never substitute it for food-safety holding rules.
-- **Shutdown:** separate deliberate owner command if ever implemented, with
+- **Shutdown:** separate deliberate owner command, implemented behind the trial gate, with
   appropriate native shutdown-cycle semantics and confirmed read-back.
 - **Ignition:** no remote ignition capability or plan; physical start remains
   with the operator.
 
-Temperature, Super Smoke and Keep Warm have gated typed trial proposals. Probe/timer writes, shutdown, unbounded control remain unavailable. Finite slow supervised sessions are implemented but disabled by default, pending hardware and scheduler acceptance. See [cook sessions](COOK_SESSION.md).
+Temperature, Super Smoke, Keep Warm and normal shutdown have gated typed trial proposals. Probe/timer writes and unbounded control remain unavailable. Shutdown hardware acceptance remains pending. Finite slow supervised sessions are implemented but disabled by default, pending hardware and scheduler acceptance. See [cook sessions](COOK_SESSION.md).
 
 ## Command interface requirements for future per-cook autonomy
 
