@@ -518,10 +518,14 @@ function decodePublish(frame) {
  * @param {object} auth - Private current ID token.
  * @param {string} grill - Exact account-owned grill ID, validated by capture().
  * @param {Function} [fetcher=fetch] - HTTP/WebSocket transport; tests use a mock.
+ * @param {string|null} afterDeviceAt - Optional prior device timestamp; wait for a strictly newer non-retained frame for control preflight.
  * @returns {Promise<object>} Parsed upstream state object with status field.
  * Times out if passive telemetry is absent. Non-retained arrival is not proof of device measurement time. No physical grill command is issued.
  */
-async function nextState(auth, grill, fetcher = fetch) {
+async function nextState(auth, grill, fetcher = fetch, afterDeviceAt = null) {
+    const priorDeviceMs = afterDeviceAt === null ? null : Date.parse(afterDeviceAt);
+    if (priorDeviceMs !== null && !Number.isFinite(priorDeviceMs))
+        throw safeError("Previous device time unavailable. No adjustment can be verified.");
     // Request a signed connection URL; this POST establishes transport, not a grill setting.
     const credentials = await requestJson(
         API + "/mqtt-connections",
@@ -605,8 +609,15 @@ async function nextState(auth, grill, fetcher = fetch) {
                             } catch {
                                 continue;
                             }
-                            if (state?.status && typeof state.status === "object")
+                            if (state?.status && typeof state.status === "object") {
+                                // A new MQTT delivery can carry the same sampled device time.
+                                // Wait passively for a newer sample; never request a device write.
+                                if (priorDeviceMs !== null) {
+                                    const sampleTime = Number(state.status.time) * 1000;
+                                    if (!Number.isFinite(sampleTime) || sampleTime <= priorDeviceMs) continue;
+                                }
                                 return finish(null, state);
+                            }
                         }
                     }
                 })
@@ -616,15 +627,18 @@ async function nextState(auth, grill, fetcher = fetch) {
             finish(safeError("WiFIRE MQTT closed before a live reading arrived.")),
         );
         ws.addEventListener("error", () => finish(safeError("WiFIRE MQTT connection error.")));
-        // No cached or synthetic temperature substituted if no message arrives in 16 seconds.
+        // Allow one bounded passive observation window for a newer device frame.
+        // Normal telemetry stays fast; controller preflight can wait for its slower clock.
         timer = setTimeout(
             () =>
                 finish(
                     safeError(
-                        "No fresh WiFIRE message arrived. Grill may be offline or passive telemetry unavailable; use the Traeger app.",
+                        priorDeviceMs === null
+                            ? "No fresh WiFIRE message arrived. Grill may be offline or passive telemetry unavailable; use the Traeger app."
+                            : "No newer device timestamp arrived within the preflight window. No command sent; check the native controller.",
                     ),
                 ),
-            16000,
+            priorDeviceMs === null ? 16000 : 70000,
         );
         try {
             // Start WebSocket reception and MQTT clean-session handshake.
@@ -715,10 +729,12 @@ function normalizeState(state, grill, ts = nowISO(), confirmedModel = null) {
  * @param {object} env - D1 DB and runtime encryption key bindings.
  * @param {string|undefined} grillId - Exact listed grill ID; omit only if exactly one exists.
  * @param {Function} [fetcher=fetch] - Injectable upstream transport.
- * @returns {Promise<object>} Normalized snapshot; disconnected observations are not persisted.
+ * @param {string|null} confirmedModel - Exact owner-confirmed model, if inventory omitted it.
+ * @param {string|null} afterDeviceAt - Optional earlier clock value for control preflight.
+ * @returns {Promise<object>} Normalized snapshot and private authentication; disconnected observations are not persisted.
  * Writes only to the owner-scoped telemetry log, never to the device.
  */
-async function freshGrillState(owner, env, grillId, fetcher = fetch, confirmedModel = null) {
+async function freshGrillState(owner, env, grillId, fetcher = fetch, confirmedModel = null, afterDeviceAt = null) {
     // Re-fetch the owner’s inventory, rather than trusting an arbitrary argument.
     const auth = await getAuth(owner, env, fetcher),
         grills = await listGrills(auth, fetcher);
@@ -728,7 +744,7 @@ async function freshGrillState(owner, env, grillId, fetcher = fetch, confirmedMo
           ? grills[0]
           : null;
     if (!grill) throw safeError("Choose a grill ID from list_grills (or connect a grill first).");
-    const snapshot = normalizeState(await nextState(auth, grill.grill_id, fetcher), grill, nowISO(), confirmedModel);
+    const snapshot = normalizeState(await nextState(auth, grill.grill_id, fetcher, afterDeviceAt), grill, nowISO(), confirmedModel);
     return {snapshot,auth};
 }
 /** Read and persist a new connected observation. No physical command. */
@@ -765,8 +781,8 @@ async function capture(owner,env,grillId,fetcher=fetch) {
 async function supervisedOperation(action,args,owner,env,browserApproval=false) {
     try {
         return await controlAction(action,args,owner,env,{
-            readFresh: async (id,model)=>{
-                const state=await freshGrillState(owner,env,id,fetch,model);
+            readFresh: async (id,model,afterDeviceAt=null)=>{
+                const state=await freshGrillState(owner,env,id,fetch,model,afterDeviceAt);
                 await persistSnapshot(owner,env,state.snapshot);
                 return state;
             },
@@ -788,8 +804,8 @@ async function supervisedOperation(action,args,owner,env,browserApproval=false) 
 async function sessionOperation(action,args,owner,env,browser=false){
     try{
         return await cookSessionAction(action,args,owner,env,{
-            readFresh:async(id,model)=>{
-                const state=await freshGrillState(owner,env,id,fetch,model);
+            readFresh:async(id,model,afterDeviceAt=null)=>{
+                const state=await freshGrillState(owner,env,id,fetch,model,afterDeviceAt);
                 await persistSnapshot(owner,env,state.snapshot);
                 return state;
             },

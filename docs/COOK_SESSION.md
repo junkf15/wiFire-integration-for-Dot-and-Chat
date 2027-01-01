@@ -139,3 +139,5 @@ the displayed draft; the primary button prepares and authorizes the new
 exact plan in one click. A failed request causes a fresh status check on the
 next explicit authorization rather than an extra checkbox. Failed actions require checking current status and
 native state before authorizing or stepping. See [dashboard troubleshooting](DASHBOARD_HELP.md).
+
+The initial checkpoint may wait passively for a newer controller timestamp (up to 70 seconds); no device command is retried. A preflight rejection pauses the session and displays the underlying sanitized reason. A timed short cook may not accommodate the conservative checkpoint interval or temperature steps; use native controls for any faster adjustment outside that envelope.

@@ -262,6 +262,7 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
                     plan.session_id!==row.session_id||plan.grill_id!==id||plan.probe_channel!==spec.probe_channel||
                     plan.confirmed_model!==spec.confirmed_model||before&&!same(JSON.parse(current.expected),fingerprint(before)))
                     throw failure("Cook authorization no longer applies.");
+                if(spec.mode==="timed"&&!direction&&at>=spec.finish_ms)throw failure("Timed finish reached while waiting for fresh telemetry. No command sent; verify food onsite.");
                 if(plan.kind==="temperature"&&(!within(plan.value,spec.min_f,spec.max_f)||before&&Math.abs(plan.value-before.setpoint_f)>10))throw failure("Temperature outside authorized session.");
                 if(plan.kind==="super_smoke"&&(!spec.allow_smoke||env.WIFIRE_VERIFIED_SUPER_SMOKE!=="yes"))throw failure("Super Smoke unverified or not authorized.");
                 if(plan.kind==="keep_warm"&&(!spec.allow_warm||env.WIFIRE_VERIFIED_KEEP_WARM!=="yes"||!direction||direction.kind!=="keep_warm"||direction.value!==plan.value||plan.value&&!direction.food_verified))throw failure("Keep Warm not authorized or verified.");
@@ -278,7 +279,11 @@ export async function cookSessionAction(action,args,owner,env,deps,browser=false
             // Remain active solely to reconcile next read; unknown write is
             // never retried, and no additional action until exact evidence.
             await env.DB.prepare("UPDATE cook_sessions SET result=? WHERE user_id=? AND grill_id=? AND session_id=? AND status='active'").bind(JSON.stringify({message:"Waiting for delayed readback; no retry",adjustment:applied.plan}),owner,id,row.session_id).run();
-        }else await update("paused","Adjustment refused; check native controller.");
+        }else{
+            // Preserve the sanitized underlying refusal from the audit plan so
+            // the owner can diagnose the issue without another approval loop.
+            await update("paused",applied.plan?.result?.message??"Adjustment refused; check native controller.");
+        }
     }catch(e){await update("paused",e instanceof ControlRefusal?e.message:"Cook checkpoint failed; no further writes. Verify native controller.");}
     return result(await exact());
 }

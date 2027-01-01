@@ -166,3 +166,34 @@ test("Food target belongs to owner; numeric targets outside previous recipe rang
     assert.equal((await arm(f,draft.id)).session.status,"active");
     assert.equal(f.sent.length,0);
 });
+
+// Reproduce a new receipt with unchanged controller time; the transport
+// must request a newer frame and report the real refusal if none is supplied.
+test("timed session preflight passes prior device time and fails safely on duplicate clock",async()=>{
+    const f=fixture(),s=(await f.call("prepare",params)).session;await arm(f,s.id);
+    const read=f.deps.readFresh;let afterDeviceAt=null;
+    f.deps.readFresh=async(id,model,afterDevice=null)=>{
+        const r=await read(id,model);
+        if(afterDevice!==null){afterDeviceAt=afterDevice;r.snapshot.control_observation.device_at=afterDevice;}
+        return r;
+    };
+    const result=await f.call("step",{session_id:s.id});
+    assert.ok(afterDeviceAt);
+    assert.equal(result.session.status,"paused");
+    assert.match(result.session.result.message,/clock did not advance/);
+    assert.equal(f.sent.length,0);
+});
+
+test("a delayed fresh frame cannot start a timed adjustment after its finish deadline",async()=>{
+    const f=fixture(),s=(await f.call("prepare",{...params,finish_at:new Date(start+15000).toISOString()})).session;
+    await arm(f,s.id);
+    const read=f.deps.readFresh;
+    f.deps.readFresh=async(id,model,afterDevice=null)=>{
+        if(afterDevice!==null)f.advance(20000);
+        return read(id,model);
+    };
+    const result=await f.call("step",{session_id:s.id});
+    assert.equal(result.session.status,"paused");
+    assert.match(result.session.result.message,/Timed finish reached/);
+    assert.equal(f.sent.length,0);
+});

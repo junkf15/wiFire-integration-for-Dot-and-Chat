@@ -256,13 +256,20 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
     if(claimed.meta?.changes!==1)throw new ControlRefusal("Another adjustment, unresolved outcome or minimum dwell blocks this request. Wait at least two minutes and check proposal/native status; never resend an uncertain command.");
     let status,result,mayHaveSent=false,acknowledged=false,preflight=null;
     try {
-        const {snapshot,auth}=await deps.readFresh(id,plan.confirmed_model);
+        // Require a later device frame, not just a later MQTT receipt. The
+        // live reader waits passively; validation below still fails closed.
+        const {snapshot,auth}=await deps.readFresh(id,plan.confirmed_model,baseline.control_observation.device_at);
         const checkNow=deps.now?.()??Date.now();
         if(checkNow>=row.expires_ms || validateAdjustment(plan,snapshot,checkNow,baseline))
             throw new ControlRefusal("Proposal expired or setting already changed. No command sent.");
         // An attempt logged before the actual post protects against ambiguous
         // timeouts. No automatic retry regardless of provider response.
+        // Dwell starts at the actual submission attempt, not the earlier
+        // claim made before waiting for a new device observation.
+        await env.DB.prepare("UPDATE control_plans SET attempt_ms=? WHERE user_id=? AND grill_id=? AND plan_id=? AND status='executing'")
+            .bind(checkNow,owner,id,row.plan_id).run();
         if(plan.session_id)await deps.authorizeSession(plan,snapshot);
+        if((deps.now?.()??Date.now())>=row.expires_ms)throw new ControlRefusal("Proposal expired before submission. No command sent.");
         preflight=snapshot; mayHaveSent=true;
         await (deps.submit??submitAdjustment)(id,auth.idToken,plan.kind,plan.value);
         acknowledged=true;
@@ -270,9 +277,12 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
         status=verifiedReadback(plan,snapshot,after,deps.now?.()??Date.now())?"verified":"uncertain";
         result={acknowledged:true,preflight:snapshot,message:status==="verified"?"Requested setting independently reported after the write. Check native controller.":"Write acknowledgement received, but matching fresh read-back not confirmed. Check native controller; no retry.",
             observed:{received_at:after.received_at,setpoint_f:after.setpoint_f,reported_settings:after.reported_settings}};
-    }catch{
+    }catch(e){
         status=mayHaveSent?"uncertain":"rejected";
-        result={acknowledged,preflight,message:mayHaveSent?"Write outcome uncertain. Check native controller onsite; no retry.":"Preflight failed; no device command sent. Prepare a new proposal after checking native controller."};
+        // Only locally defined refusal messages can be exposed, never raw
+        // upstream exceptions or account/transport details.
+        const reason=e instanceof ControlRefusal?e.message:"A newer device timestamp or valid preflight was unavailable.";
+        result={acknowledged,preflight,message:mayHaveSent?"Write outcome uncertain. Check native controller onsite; no retry.":`Preflight failed; no device command sent. ${reason}`};
     }
     await env.DB.prepare("UPDATE control_plans SET status=?,result=? WHERE user_id=? AND grill_id=? AND plan_id=? AND status='executing'")
         .bind(status,JSON.stringify(result),owner,id,row.plan_id).run();

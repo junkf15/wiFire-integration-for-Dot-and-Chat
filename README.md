@@ -133,3 +133,5 @@ and cadence acceptance. See [cook sessions](docs/COOK_SESSION.md).
 Tap the circular **i** beside any editable field for expected values and limits.
 Plan/authorization failures display the cause and recovery step next to the control;
 disabled actions explain the missing prerequisite. See [Dashboard help](docs/DASHBOARD_HELP.md).
+
+**Live preflight:** the controller waits passively for a newer device sample when MQTT repeats its previous timestamp. If no valid new frame arrives, the session pauses with the specific refusal and no command is sent. See [supervised controls](docs/SUPERVISED_CONTROLS.md).

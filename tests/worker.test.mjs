@@ -243,3 +243,32 @@ test("mock websocket accepts fresh MQTT, discards retained, sends only protocol 
     );
     assert.ok(calls.every((c) => !c.url.includes("/commands")));
 });
+
+// A non-retained delivery with unchanged device time must not satisfy a control preflight.
+test("control preflight waits for a newer device timestamp without sending a command", async () => {
+    const prior = 1798767365;
+    const topic = new TextEncoder().encode("prod/thing/update/g");
+    const encoder = new TextEncoder();
+    const sent=[];
+    const events={};
+    function publish(time, retained=false) {
+        const body=Uint8Array.from([0,topic.length,...topic,...encoder.encode(JSON.stringify({status:{time}}))]);
+        return Uint8Array.from([retained?0x31:0x30,body.length,...body]).buffer;
+    }
+    const ws={accept(){},close(){},addEventListener(name,fn){events[name]=fn;},send(a){
+        const type=a[0]>>4;sent.push(type);
+        if(type===1)queueMicrotask(()=>events.message({data:bytes(0x20,2,0,0).buffer}));
+        if(type===8)queueMicrotask(()=>{
+            events.message({data:publish(prior-60)});
+            events.message({data:publish(prior)});
+            events.message({data:publish(prior+60,true)});
+            events.message({data:publish(prior+60)});
+        });
+    }};
+    let calls=0;
+    const result=await nextState({idToken:"fixture"},"g",async()=>++calls===1
+        ?apiResult({signedUrl:"wss://x.iot.us-west-2.amazonaws.com/mqtt?sig=fixture"})
+        :{webSocket:ws},new Date(prior*1000).toISOString());
+    assert.equal(result.status.time,prior+60);
+    assert.deepEqual(sent,[1,8]);
+});

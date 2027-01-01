@@ -152,3 +152,7 @@ The private page and proposal widget show errors next to the related actions and
 field-specific i disclosures. A disabled button explains its prerequisite; after
 failed requests verify native state and check proposal status, never blindly
 resend. See [dashboard troubleshooting](DASHBOARD_HELP.md).
+
+### Slower device clock during live preflight
+
+A fresh MQTT delivery may carry the previous device timestamp. The controller passively waits up to 70 seconds for a strictly newer, non-retained device frame before a write. It still checks freshness, native settings, authorization and expiry; a timeout or repeated timestamp fails closed without sending a command. The dwell interval is recorded at the actual submission attempt. The session surfaces the sanitized reason for a refusal rather than a generic error. This is not a command retry or an unattended control path.
