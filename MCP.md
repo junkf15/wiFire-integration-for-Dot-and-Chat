@@ -415,3 +415,5 @@ contain a paused, expired, rejected or uncertain outcome: inspect status/result,
 not just HTTP success; verify native state and check status before further control.
 The private UI displays these locally; each editable setting has a touch/keyboard
 i disclosure. [Field ranges and troubleshooting](docs/DASHBOARD_HELP.md).
+
+Control preflight may wait up to 70 seconds for a strictly newer non-retained controller timestamp. A repeated timestamp is not a new device measurement; expiry, native control changes, and all remaining validation still apply. A rejected step displays the sanitized reason and confirms that no command was sent; an uncertain write is never retried.
