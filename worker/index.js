@@ -649,6 +649,43 @@ async function nextState(auth, grill, fetcher = fetch, afterDeviceAt = null) {
         }
     });
 }
+/**
+ * Wait across short, independent passive subscriptions for a newer device clock.
+ * Some upstream sockets close immediately after a state delivery. A new MQTT
+ * receipt can still represent the same controller sample; reopening read-only
+ * subscriptions is safe, but an authenticated device write is not retried.
+ *
+ * @param {Function} readState - One ordinary passive MQTT read, no writes.
+ * @param {string} afterDeviceAt - Device sample timestamp used to prepare the plan.
+ * @param {Function} now - Clock for bounded waiting (injectable in tests).
+ * @param {Function} pause - Read-only backoff (injectable in tests).
+ * @returns {Promise<object>} A state newer than the baseline, before the deadline.
+ */
+async function awaitNewDeviceState(readState, afterDeviceAt, now=Date.now, pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))) {
+    const prior=Date.parse(afterDeviceAt),deadline=now()+65000;
+    if(!Number.isFinite(prior))throw safeError("Previous device time unavailable. No adjustment can be verified.");
+    // No retries of authentication, invalid messages or unauthorized subscriptions.
+    // Only passive socket closure/error or absent telemetry may be retried here.
+    const transientMessages=new Set([
+        "WiFIRE MQTT closed before a live reading arrived.",
+        "WiFIRE MQTT connection error.",
+        "WiFIRE WebSocket connection failed.",
+        "No fresh WiFIRE message arrived. Grill may be offline or passive telemetry unavailable; use the Traeger app.",
+    ]);
+    for(let attempt=0;attempt<10&&now()<deadline;attempt++){
+        try{
+            const state=await readState();
+            const rawTime=state?.status?.time,device=Number(rawTime)*1000;
+            if(now()<deadline&&rawTime!==null&&rawTime!==undefined&&Number.isFinite(device)&&device>prior)return state;
+        }catch(e){
+            if(!(e instanceof PublicError)||!transientMessages.has(e.message))throw e;
+        }
+        const remaining=deadline-now();
+        if(remaining<=0)break;
+        await pause(Math.min(6000,remaining));
+    }
+    throw safeError("No newer device timestamp arrived across bounded passive reads. No command sent; check native controller.");
+}
 // ---------------------------------------------------------------------------
 // 5. SENSOR NORMALIZATION AND SAMPLE STORAGE
 // ---------------------------------------------------------------------------
@@ -744,7 +781,9 @@ async function freshGrillState(owner, env, grillId, fetcher = fetch, confirmedMo
           ? grills[0]
           : null;
     if (!grill) throw safeError("Choose a grill ID from list_grills (or connect a grill first).");
-    const snapshot = normalizeState(await nextState(auth, grill.grill_id, fetcher, afterDeviceAt), grill, nowISO(), confirmedModel);
+    const readState=()=>nextState(auth,grill.grill_id,fetcher);
+    const state=afterDeviceAt===null?await readState():await awaitNewDeviceState(readState,afterDeviceAt);
+    const snapshot = normalizeState(state, grill, nowISO(), confirmedModel);
     return {snapshot,auth};
 }
 /** Read and persist a new connected observation. No physical command. */
@@ -2156,6 +2195,7 @@ export {
     cognito,
     listGrills,
     nextState,
+    awaitNewDeviceState,
     seal,
     unseal,
 };
