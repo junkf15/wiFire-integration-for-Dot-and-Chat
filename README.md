@@ -138,10 +138,32 @@ disabled actions explain the missing prerequisite. See [Dashboard help](docs/DAS
 
 **Super Smoke:** a standalone exact on/off proposal does not require a meat probe. Owner onsite approval, live chamber, setpoint, model, fault/flags, valid range, and independent read-back still apply.
 
-**Direct chamber setpoint:** exact supervised changes within 165–350°F and effective model limits do not require a meat probe or incremental setpoint ramp; the owner must authorize the displayed proposal onsite. Automatic cook checkpoint bounds are unchanged.
+**Direct chamber setpoint:** exact supervised changes within 165–500°F and effective model limits do not require a meat probe or incremental setpoint ramp; the owner must authorize the displayed proposal onsite. Automatic cook checkpoint bounds are unchanged.
 
 **Keep Warm OFF:** probe-free resume proposal uses corroborated previous chamber temperature, shown for exact owner approval. Once the native resume is independently verified, a different direct temperature can be requested separately.
 
 **Normal shutdown cycle:** choose Start normal shutdown cycle (or prepare kind `shutdown`, value `true`). Exact onsite approval is required. Native Cool Down or Shutdown mode must be independently reported after the command; this verifies entry into the cycle, not that the grill is cool. Leave power connected until native cooldown completes. Shutdown has no probe or setpoint dependency, cannot ignite, and is not a cook-session action. Offline tests pass; real shutdown hardware acceptance remains pending. See [Traeger shutdown instructions](https://support.traeger.com/hc/en-us/articles/4407213153563-How-to-Shut-Down-Your-Traeger-Pellet-Grill) and [supervised controls](docs/SUPERVISED_CONTROLS.md).
 
 **Full-cook release candidate:** prepare a single bounded conversation-derived probe or timed plan; optional timed recipe stages, persistent explicit owner directions, resume-plan action, 15-minute scheduled checkpoint target, and one-time onsite browser authorization. Runtime approval and actual onsite supervision still required. See [complete cook acceptance checklist](docs/COOK_SESSION.md#tomorrows-live-acceptance-checklist). No claim of end-to-end hardware acceptance until the real trial.
+
+### CookIQ and other ChatGPT projects
+
+The deployed application is one owner-private Site and one connected WiFIRE
+Cook Monitor app, not separate dashboards for each project. In a supported
+project chat, select **+ → Apps → WiFIRE Cook Monitor** (or mention it by name),
+then ask to open the cook dashboard. The tool reads the same owner's saved
+cook session and telemetry regardless of the chat used to invoke it. If a chat
+was opened before an update, start a new chat in that project so the host can
+load the refreshed tool list. The owner-private dashboard URL also works in a
+standalone browser while signed into the owner's account. ChatGPT may require
+its own permission for an app invocation or external-project access. The
+server does not self-approve those prompts, make the Site public, or assign
+the plugin to another user to bypass them. See
+[Projects in ChatGPT](https://help.openai.com/en/articles/10169521-projects-in-chatgpt).
+
+The Ironwood XL's documented range is 165–500°F; Super Smoke is available
+165–225°F. Earlier 350°F and 185°F trial restrictions are removed for the
+reviewed model. Device-reported narrower limits, fresh telemetry, native
+override, an owner-approved cook envelope and uncertain-write blocking remain.
+See [Traeger Ironwood XL](https://www.traeger.com/pellet-grills/ironwood-xl)
+and [Super Smoke](https://support.traeger.com/hc/en-us/articles/4407213220507-Super-Smoke).

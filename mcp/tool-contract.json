@@ -732,7 +732,7 @@
                             "number",
                             "boolean"
                         ],
-                        "description": "Temperature in 5°F increments (165–350), explicit boolean for switch, or true for native shutdown."
+                        "description": "Temperature in 5°F increments (165–500), explicit boolean for switch, or true for native shutdown."
                     },
                     "probe_channel": {
                         "type": "string",
@@ -745,7 +745,7 @@
                     "resume_f": {
                         "type": "integer",
                         "minimum": 165,
-                        "maximum": 350,
+                        "maximum": 500,
                         "description": "Optional expected native resume temperature for Keep Warm OFF; inferred from recent corroborated grill state if omitted."
                     }
                 },
@@ -1249,17 +1249,17 @@
                     "min_f": {
                         "type": "integer",
                         "minimum": 165,
-                        "maximum": 350
+                        "maximum": 500
                     },
                     "max_f": {
                         "type": "integer",
                         "minimum": 165,
-                        "maximum": 350
+                        "maximum": 500
                     },
                     "timed_setpoint_f": {
                         "type": "integer",
                         "minimum": 165,
-                        "maximum": 350
+                        "maximum": 500
                     },
                     "allow_smoke": {
                         "type": "boolean"
@@ -1287,7 +1287,7 @@
                                 "setpoint_f": {
                                     "type": "integer",
                                     "minimum": 165,
-                                    "maximum": 350
+                                    "maximum": 500
                                 }
                             },
                             "required": [
@@ -1645,7 +1645,7 @@
                     "resume_f": {
                         "type": "integer",
                         "minimum": 165,
-                        "maximum": 350
+                        "maximum": 500
                     }
                 },
                 "required": [

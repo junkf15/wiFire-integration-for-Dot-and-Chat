@@ -46,10 +46,10 @@ export function parseAdjustment(args,timedSession=false) {
     // a food endpoint. Keep Warm ON retains its connected-probe requirement.
     if (!timedSession && kind==="keep_warm" && value===true && !validProbe)
         throw new ControlRefusal("Select a connected probe explicitly. Enter the exact channel from live probe cards (1–100 characters).");
-    try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment. Choose Temperature (165–350°F in 5°F steps), Super Smoke/Keep Warm with On or Off, or Shutdown with true."); }
+    try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment. Choose Temperature (165–500°F in 5°F steps), Super Smoke/Keep Warm with On or Off, or Shutdown with true."); }
     if (kind === "keep_warm" && value === false && resume_f!==undefined && resume_f!==null &&
-        (!Number.isInteger(resume_f) || resume_f < 165 || resume_f > 350 || resume_f % 5 !== 0))
-        throw new ControlRefusal("Confirm the expected native cooking temperature before resuming from Keep Warm: 165–350°F in 5°F steps, matching the native resume setting.");
+        (!Number.isInteger(resume_f) || resume_f < 165 || resume_f > 500 || resume_f % 5 !== 0))
+        throw new ControlRefusal("Confirm the expected native cooking temperature before resuming from Keep Warm: 165–500°F in 5°F steps, matching the native resume setting.");
     if(confirmed_model!==undefined&&confirmed_model!==null&&!knownGrillModel(confirmed_model))
         throw new ControlRefusal("Confirmed model is not in the manufacturer-verified trial catalog. Use a recognized account model or confirm Ironwood XL only if that is the exact native model.");
     return {grill_id, kind, value, probe_channel:timedSession||!validProbe?null:probe_channel, timed_only:timedSession, resume_f:kind==="keep_warm"&&!value?resume_f??null:null,
@@ -89,13 +89,13 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
         obs.reported_fault !== false || !["device","device_and_manufacturer","manufacturer_inventory_model","manufacturer_owner_confirmed_model"].includes(obs.limit_source) || !fresh(obs.min_f) || !fresh(obs.max_f) ||
         obs.min_f >= obs.max_f || obs.min_f > snapshot.setpoint_f || obs.max_f < snapshot.setpoint_f)
         throw new ControlRefusal("Manual cook, fresh device clock, Fahrenheit, plausible actual/setpoint and trustworthy device or manufacturer-verified model limits are required. Check native manual mode, units, fault alerts and exact supported model; read live temperatures again.");
-    // In addition to native limits, this first trial is limited to 165–350°F,
+    // Use the reviewed Ironwood XL range, intersected with native limits,
     // with no known low hopper or pre-existing major chamber/setpoint swing.
     // Exact direct setpoints are distinct from bounded automatic session steps.
-    if (snapshot.setpoint_f < 165 || snapshot.setpoint_f > 350 ||
+    if (snapshot.setpoint_f < 165 || snapshot.setpoint_f > 500 ||
         Math.abs(snapshot.grill_f-snapshot.setpoint_f) > 65 ||
         (fresh(snapshot.pellets_pct) && snapshot.pellets_pct <= 15))
-        throw new ControlRefusal("Grill state is outside the supervised trial envelope. Check setpoint 165–350°F, actual chamber within 65°F, and known pellet level above 15%; correct onsite and refresh.");
+        throw new ControlRefusal("Grill state is outside the supervised trial envelope. Check setpoint 165–500°F, actual chamber within 65°F, and known pellet level above 15%; correct onsite and refresh.");
     const probe = (snapshot.probes ?? []).find(p=>p.channel===plan.probe_channel);
     // Standalone chamber temperature and smoke changes do not need food-temperature evidence.
     // A probe-guided session must still retain its specific approved probe.
@@ -113,22 +113,22 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
         device <= Date.parse(baseline.control_observation.device_at)))
         throw new ControlRefusal("State changed or device clock did not advance. Prepare a new proposal.");
     if (plan.kind === "temperature") {
-        if (flags.keep_warm || !Number.isInteger(plan.value) || plan.value%5!==0 || plan.value<165 || plan.value>350 || plan.value < obs.min_f || plan.value > obs.max_f)
-            throw new ControlRefusal("Exact temperature must be within 165–350°F and effective device limits, with Keep Warm off. Use the native controller to resume first if needed.");
+        if (flags.keep_warm || !Number.isInteger(plan.value) || plan.value%5!==0 || plan.value<165 || plan.value>500 || plan.value < obs.min_f || plan.value > obs.max_f)
+            throw new ControlRefusal("Exact temperature must be within 165–500°F and effective device limits, with Keep Warm off. Use the native controller to resume first if needed.");
         // Session logic retains its tighter 10°F per-checkpoint rule and
         // authorization envelope. This is not relaxed by the direct path.
         if(plan.session_id&&Math.abs(plan.value-snapshot.setpoint_f)>10)
             throw new ControlRefusal("Automatic session temperature changes are limited to 10°F per checkpoint.");
-        if (flags.super_smoke && (plan.value < 185 || plan.value > 225))
-            throw new ControlRefusal("Turn Super Smoke off before leaving the conservative 185–225°F band.");
+        if (flags.super_smoke && (plan.value < (obs.model==="Ironwood XL"?165:185) || plan.value > 225))
+            throw new ControlRefusal("Turn Super Smoke off before leaving the model-supported range (165–225°F on Ironwood XL).");
     } else if (plan.kind === "super_smoke" && plan.value) {
-        // All listed supported models fit a conservative common band of
-        // 185–225°F; exact support must also be checked in the native app.
-        if (flags.keep_warm || snapshot.setpoint_f < 185 || snapshot.setpoint_f > 225)
-            throw new ControlRefusal("Super Smoke requires Keep Warm off and setpoint 185–225°F.");
+        // Traeger documents 165–225°F for Ironwood XL Super Smoke.
+        // Other models retain the stricter 185°F lower bound until identified.
+        if (flags.keep_warm || snapshot.setpoint_f < (obs.model==="Ironwood XL"?165:185) || snapshot.setpoint_f > 225)
+            throw new ControlRefusal("Super Smoke requires Keep Warm off and model-supported setpoint (165–225°F on Ironwood XL).");
     } else if (plan.kind === "keep_warm") {
         if (flags.super_smoke) throw new ControlRefusal("Turn Super Smoke off first.");
-        if (!plan.value && flags.keep_warm && (!Number.isInteger(plan.resume_f)||plan.resume_f%5!==0||plan.resume_f<165||plan.resume_f>350||plan.resume_f < obs.min_f || plan.resume_f > obs.max_f))
+        if (!plan.value && flags.keep_warm && (!Number.isInteger(plan.resume_f)||plan.resume_f%5!==0||plan.resume_f<165||plan.resume_f>500||plan.resume_f < obs.min_f || plan.resume_f > obs.max_f))
             throw new ControlRefusal("Expected resume temperature outside reported model limits.");
     }
     return plan.kind==="temperature" ? snapshot.setpoint_f===plan.value : flags[plan.kind]===plan.value;
@@ -144,7 +144,7 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
  */
 export function inferResumeFromHistory(snapshot,history){
     const t=Date.parse(snapshot?.received_at),device=Date.parse(snapshot?.control_observation?.device_at);
-    const validTemp=n=>Number.isInteger(n)&&n%5===0&&n>=165&&n<=350;
+    const validTemp=n=>Number.isInteger(n)&&n%5===0&&n>=165&&n<=500;
     const good=s=>s?.grill_id===snapshot.grill_id&&s.connected===true&&s.mode==="Manual Cook"&&s.reported_units==="F"&&s.control_observation?.reported_fault===false&&validTemp(s.setpoint_f)&&typeof s.reported_settings?.keep_warm==="boolean"&&s.reported_settings?.super_smoke===false&&Number.isFinite(Date.parse(s.received_at))&&Number.isFinite(Date.parse(s.control_observation?.device_at))&&Math.abs(Date.parse(s.received_at)-Date.parse(s.control_observation.device_at))<=120000;
     if(!good(snapshot)||snapshot.reported_settings.keep_warm!==true||!Array.isArray(history))return null;
     const ordered=history.filter(s=>s?.grill_id===snapshot.grill_id&&Date.parse(s.received_at)<=t&&t-Date.parse(s.received_at)<=3600000).sort((a,b)=>Date.parse(b.received_at)-Date.parse(a.received_at));
@@ -186,7 +186,7 @@ export function verifiedReadback(plan, before, after, now = Date.now()) {
                 fresh(device)&&device>Date.parse(before.control_observation?.device_at)&&Math.abs(now-device)<=120000;
         }
         if (!after?.connected || after.mode !== "Manual Cook" || after.reported_units !== "F" ||
-            !fresh(after.grill_f) || !fresh(after.setpoint_f) || after.setpoint_f<165 || after.setpoint_f>350 ||
+            !fresh(after.grill_f) || !fresh(after.setpoint_f) || after.setpoint_f<165 || after.setpoint_f>500 ||
             after.control_observation?.reported_fault !== false ||
             after.control_observation?.model!==before.control_observation?.model ||
             after.control_observation?.min_f!==before.control_observation?.min_f ||
@@ -258,7 +258,7 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
             const previousBaseline=previous?.baseline?JSON.parse(previous.baseline):null;
             const priorEnable=previous?.status==="verified"&&previousPlan?.kind==="keep_warm"&&previousPlan.value===true&&preparedAt-previous.attempt_ms<=3600000?previousBaseline?.setpoint_f:null;
             const observed=snapshot.setpoint_f>180?snapshot.setpoint_f:priorEnable??inferResumeFromHistory(snapshot,await deps.readHistory?.(id));
-            if(!Number.isInteger(observed)||observed<165||observed>350||observed%5!==0)
+            if(!Number.isInteger(observed)||observed<165||observed>500||observed%5!==0)
                 throw new ControlRefusal("The previous cooking setpoint cannot be established from recent grill telemetry. Use the native controller to exit Keep Warm.");
             if(plan.resume_f!==null&&plan.resume_f!==observed)
                 throw new ControlRefusal("Requested resume temperature does not match the observed previous setpoint. First authorize the actual native resume temperature, then request a separate exact setpoint if needed.");

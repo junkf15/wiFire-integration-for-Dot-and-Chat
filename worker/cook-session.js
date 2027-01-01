@@ -11,7 +11,7 @@ const MIN_STEP_MS=10*60000;
 const MAX_STEP_GAP_MS=40*60000;
 const MAX_SESSION_MS=6*3600000;
 const within=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b;
-const temp=n=>Number.isInteger(n)&&n%5===0&&within(n,165,350);
+const temp=n=>Number.isInteger(n)&&n%5===0&&within(n,165,500);
 const failure=m=>new ControlRefusal(m);
 
 /**
@@ -26,8 +26,8 @@ export function parseCookSpec(args,now=Date.now()){
     // Messages contain only fixed text; no credentials, raw telemetry or exceptions.
     if(!["probe","timed"].includes(mode)||typeof grill_id!=="string"||!grill_id)
         throw failure("Choose a grill and Cook mode: Probe guided or Timed recipe.");
-    if(!temp(min_f))throw failure("Allowed minimum must be 165–350°F in 5°F steps. Enter a valid minimum.");
-    if(!temp(max_f))throw failure("Allowed maximum must be 165–350°F in 5°F steps. Enter a valid maximum.");
+    if(!temp(min_f))throw failure("Allowed minimum must be 165–500°F in 5°F steps. Enter a valid minimum.");
+    if(!temp(max_f))throw failure("Allowed maximum must be 165–500°F in 5°F steps. Enter a valid maximum.");
     if(min_f>max_f)throw failure("Allowed minimum exceeds maximum. Lower the minimum or raise the maximum.");
     if(!Number.isFinite(finish)||finish<=now)
         throw failure("Desired cook completion must be a valid future date/time before resting.");
@@ -41,7 +41,7 @@ export function parseCookSpec(args,now=Date.now()){
     if(mode==="probe"&&!Number.isFinite(target_f))
         throw failure("Enter a numeric probe target in °F.");
     if(mode==="timed"&&(!temp(timed_setpoint_f)||!within(timed_setpoint_f,min_f,max_f)))
-        throw failure("Timed mode requires a recipe setpoint of 165–350°F in 5°F steps, within the allowed range. Correct the setpoint or envelope.");
+        throw failure("Timed mode requires a recipe setpoint of 165–500°F in 5°F steps, within the allowed range. Correct the setpoint or envelope.");
     // Optional recipe stage transitions are absolute owner-approved times.
     // A no-probe recipe can progress without inventing a core temperature.
     // Limit stage count and reject unordered, out-of-envelope or late stages.
@@ -98,6 +98,8 @@ function verifyLive(spec,s,now){
         throw failure("Device temperature limits are unknown. Confirm the exact supported model in the dashboard; otherwise use native controls.");
     if(!within(s.setpoint_f,spec.min_f,spec.max_f))
         throw failure("Current native setpoint is outside the requested cook range. Choose an envelope that includes the current setpoint, or adjust it safely on the native controller.");
+    if(spec.min_f<obs.min_f||spec.max_f>obs.max_f)
+        throw failure("Requested cook range exceeds effective device/model limits. Choose a range within the reported limits.");
     if(!within(s.setpoint_f,obs.min_f,obs.max_f))
         throw failure("Native setpoint is outside effective device limits. Check model and native settings before continuing.");
     if(!within(s.grill_f,s.setpoint_f-65,s.setpoint_f+65))
@@ -120,6 +122,8 @@ function verifyLive(spec,s,now){
  */
 export function chooseCookAction(spec,snapshot,samples,now,direction=null){
     const flags=snapshot.reported_settings, current=snapshot.setpoint_f;
+    // The reviewed Ironwood XL supports Super Smoke all the way down to 165°F.
+    const smokeMin=snapshot.control_observation?.model==="Ironwood XL"?165:185;
     if(now>=spec.finish_ms)return {reason:"Estimated finish deadline reached; verify food with thermometer",complete:true};
     if(spec.mode==="probe"){
         const probe=(snapshot.probes??[]).find(p=>p.channel===spec.probe_channel&&p.connected);
@@ -134,11 +138,11 @@ export function chooseCookAction(spec,snapshot,samples,now,direction=null){
             if(!temp(direction.value)||!within(direction.value,spec.min_f,spec.max_f))return {reason:"Direction exceeds authorized range"};
             if(flags.keep_warm)return {reason:"Resume from Keep Warm first"};
             const value=current+Math.sign(direction.value-current)*Math.min(10,Math.abs(direction.value-current));
-            if(flags.super_smoke&&(value<185||value>225))return spec.allow_smoke?{kind:"super_smoke",value:false,reason:"Disable smoke before changing range"}:{reason:"Smoke mode restricts temperature"};
+            if(flags.super_smoke&&(value<smokeMin||value>225))return spec.allow_smoke?{kind:"super_smoke",value:false,reason:"Disable smoke before changing range"}:{reason:"Smoke mode restricts temperature"};
             // A temperature direction remains the chosen target until replaced or resumed.
             return value===current?{reason:"Holding explicit owner setpoint"}:{kind:"temperature",value,reason:"Explicit authorized direction"};
         }
-        if(direction.kind==="super_smoke"&&direction.value===true&&!within(current,185,225))
+        if(direction.kind==="super_smoke"&&direction.value===true&&!within(current,smokeMin,225))
             return chooseCookAction({...spec,prefer_smoke:true},snapshot,samples,now,null);
         if(flags[direction.kind]===direction.value){
             if(direction.kind==="super_smoke")return chooseCookAction({...spec,prefer_smoke:direction.value},snapshot,samples,now,null);
@@ -167,10 +171,10 @@ export function chooseCookAction(spec,snapshot,samples,now,direction=null){
     }
     desired=Math.max(spec.min_f,Math.min(spec.max_f,5*Math.round(desired/5)));
     desired=current+Math.sign(desired-current)*Math.min(10,Math.abs(desired-current));
-    if(flags.super_smoke&&(desired<185||desired>225)){
+    if(flags.super_smoke&&(desired<smokeMin||desired>225)){
         return spec.allow_smoke?{kind:"super_smoke",value:false,reason:"Disable smoke before moving outside range"}:{reason:"Smoke mode restricts temperature"};
     }
-    if(!flags.super_smoke&&spec.allow_smoke&&spec.prefer_smoke&&within(current,185,225)&&within(desired,185,225))
+    if(!flags.super_smoke&&spec.allow_smoke&&spec.prefer_smoke&&within(current,smokeMin,225)&&within(desired,smokeMin,225))
         return {kind:"super_smoke",value:true,reason:"Authorized smoke preference"};
     return desired===current?{reason:"Hold authorized setpoint"}:{kind:"temperature",value:desired,reason:spec.mode==="timed"?"Timed recipe setpoint":"Bounded finish-time forecast adjustment"};
 }

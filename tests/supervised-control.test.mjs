@@ -57,7 +57,7 @@ test("Typed transport emits only four typed adjustments; no raw or ignition toke
     assert.equal(encodeAdjustment("keep_warm",true),"18");
     assert.equal(encodeAdjustment("keep_warm",false),"19");
     assert.equal(encodeAdjustment("shutdown",true),"17");
-    for(const [kind,value] of [["temperature",231],["temperature",400],["temperature","225"],["keep_warm","true"],["raw","17"],["ignite",true],["shutdown",false],["shutdown","17"]])
+    for(const [kind,value] of [["temperature",231],["temperature",505],["temperature","225"],["keep_warm","true"],["raw","17"],["ignite",true],["shutdown",false],["shutdown","17"]])
         assert.throws(()=>encodeAdjustment(kind,value),/Unsupported/);
     let calls=0;
     await submitAdjustment(grill,"fixture-bearer","temperature",230,async(url,opt)=>{
@@ -91,9 +91,9 @@ test("Reject stale, offline, unverified clock, missing probe/capability, incompa
     assert.equal(validateAdjustment(parseAdjustment({...request,value:275}),sample(start),start),false);
     assert.throws(()=>validateAdjustment({...parseAdjustment({...request,value:275}),session_id:"fixture-session"},sample(start),start),/10°F per checkpoint/);
     const smoke=parseAdjustment({...request,kind:"super_smoke",value:true});
-    assert.throws(()=>validateAdjustment(smoke,sample(start,{setpoint_f:275,grill_f:275}),start),/185–225/);
+    assert.throws(()=>validateAdjustment(smoke,sample(start,{setpoint_f:275,grill_f:275}),start),/165–225/);
     assert.equal(parseAdjustment({...request,kind:"keep_warm",value:false}).resume_f,null);
-    assert.throws(()=>parseAdjustment({...request,kind:"keep_warm",value:false,resume_f:500}),/resum/);
+    assert.throws(()=>parseAdjustment({...request,kind:"keep_warm",value:false,resume_f:505}),/resum/);
     assert.throws(()=>validateAdjustment(p,sample(start+2000,{setpoint_f:220}),start+2000,sample(start)),/State changed/);
     assert.throws(()=>validateAdjustment(p,sample(start),start,sample(start)),/clock did not advance/);
 });
@@ -227,7 +227,7 @@ test("probe-free Super Smoke still checks chamber limits, faults, status, and pr
     const plan=parseAdjustment({grill_id:grill,kind:"super_smoke",value:true});
     const noProbe=sample(start,{probes:[]});
     assert.equal(validateAdjustment(plan,noProbe,start),false);
-    assert.throws(()=>validateAdjustment(plan,{...noProbe,setpoint_f:250,grill_f:250},start),/185–225/);
+    assert.throws(()=>validateAdjustment(plan,{...noProbe,setpoint_f:250,grill_f:250},start),/165–225/);
     assert.throws(()=>validateAdjustment(plan,{...noProbe,control_observation:{...noProbe.control_observation,reported_fault:true}},start),/Manual cook/);
     assert.throws(()=>validateAdjustment(plan,{...noProbe,reported_settings:{super_smoke:null,keep_warm:false}},start),/indicators/);
     assert.throws(()=>validateAdjustment({...plan,session_id:"fixture-session",probe_channel:"p0"},noProbe,start),/selected probe/);
@@ -252,7 +252,7 @@ test("exact chamber control still limits model, range, smoke, hold and session p
     assert.throws(()=>validateAdjustment(p,{...low,reported_settings:{super_smoke:true,keep_warm:false}},start),/Super Smoke off/);
     assert.throws(()=>validateAdjustment(p,{...low,reported_settings:{super_smoke:false,keep_warm:true}},start),/Keep Warm off/);
     assert.throws(()=>validateAdjustment(p,{...low,control_observation:{...low.control_observation,max_f:340}},start),/device limits/);
-    assert.throws(()=>parseAdjustment({grill_id:grill,kind:"temperature",value:355}),/Unsupported/);
+    assert.throws(()=>parseAdjustment({grill_id:grill,kind:"temperature",value:505}),/Unsupported/);
     assert.throws(()=>validateAdjustment({...p,value:190,session_id:"fixture-session",probe_channel:"p0"},low,start),/selected probe/);
     assert.throws(()=>validateAdjustment({...p,session_id:"fixture-session",timed_only:true},low,start),/10°F per checkpoint/);
 });
@@ -334,4 +334,21 @@ test("Shutdown acknowledgement without cooldown remains uncertain; only independ
     f.nativeMode("Cool Down");
     const confirmed=(await f.call("reconcile",{plan_id:p.id})).plan;
     assert.equal(confirmed.status,"verified");assert.equal(confirmed.result.reconciled.mode,"Cool Down");assert.equal(f.sent.length,1);
+});
+
+test("Ironwood XL accepts native 165–500°F range and Super Smoke at 165°F, retaining native narrower limits",async()=>{
+    const f=fixture(true,false);f.override(165);
+    const smoke=(await f.call("prepare",{kind:"super_smoke",value:true,confirmed_model:"Ironwood XL"})).plan;
+    assert.equal(smoke.requested.value,true);
+    await approve(f,smoke.id);assert.equal((await f.call("apply",{plan_id:smoke.id})).plan.status,"verified");
+    f.advance(121000);
+    const off=(await f.call("prepare",{kind:"super_smoke",value:false,confirmed_model:"Ironwood XL"})).plan;
+    await approve(f,off.id);await f.call("apply",{plan_id:off.id});
+    f.advance(121000);
+    const p=(await f.call("prepare",{kind:"temperature",value:500,confirmed_model:"Ironwood XL"})).plan;
+    await approve(f,p.id);assert.equal((await f.call("apply",{plan_id:p.id})).plan.status,"verified");
+    assert.equal(encodeAdjustment("temperature",500),"11,500");
+    assert.throws(()=>validateAdjustment(parseAdjustment({...request,value:500}),sample(start,{control_observation:{...sample(start).control_observation,max_f:450}}),start),/device limits/);
+    const s=parseAdjustment({...request,kind:"super_smoke",value:true});
+    assert.throws(()=>validateAdjustment(s,sample(start,{setpoint_f:165,grill_f:165}),start),/model-supported/);
 });

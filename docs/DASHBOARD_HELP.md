@@ -16,11 +16,11 @@ not proof of food safety or supported limits for every Traeger model.
 | Mode | Probe guided or Timed recipe |
 | Probe channel | Exact connected channel (1–100 characters), reading 32–250°F; required only in probe mode |
 | Probe target | Any finite numeric °F target chosen by the cook; not a chamber setting |
-| Timed recipe setpoint | 165–350°F, multiples of 5, within envelope and native limits |
+| Timed recipe setpoint | 165–500°F, multiples of 5, within envelope and native limits |
 | Finish | Future local date/time before rest |
 | Authorization ends | Local date/time at or after finish, no more than six hours from now |
-| Min/max | 165–350°F, multiples of 5, min ≤ max; include native current setpoint and timed recipe setpoint |
-| Allow Super Smoke | Optional; separate hardware acceptance required, 185–225°F conservative range |
+| Min/max | 165–500°F, multiples of 5, min ≤ max; include native current setpoint and timed recipe setpoint |
+| Allow Super Smoke | Optional; separate hardware acceptance required, 165–225°F Ironwood XL range |
 | Prefer Super Smoke | Only when Allow Super Smoke is checked |
 | Allow Keep Warm | Optional; separate hardware acceptance and min 165°F; explicit independently verified holding/resume direction |
 | Authorize cook | Review the displayed plan or enter your own settings; tap once while onsite |
@@ -60,7 +60,7 @@ after a failed request. Never blindly retry an uncertain adjustment.
 | Network, sign-in, service error | Check connection/sign-in and current plan/proposal status; verify native state before attempting another write |
 | Checkpoint paused / expired | Read its recorded reason; check native controller before authorizing a new cook |
 
-The single-adjustment proposal needs a confirmed connected probe for Keep Warm ON, but not for standalone chamber temperature, Super Smoke or Keep Warm OFF. It requires a specific setpoint, 165–350°F in 5°F steps, or On/Off; Keep Warm OFF infers and displays a corroborated previous setpoint, or refuses if it is unknown. Five-minute proposal expiry and native state gates still
+The single-adjustment proposal needs a confirmed connected probe for Keep Warm ON, but not for standalone chamber temperature, Super Smoke or Keep Warm OFF. It requires a specific setpoint, 165–500°F in 5°F steps, or On/Off; Keep Warm OFF infers and displays a corroborated previous setpoint, or refuses if it is unknown. Five-minute proposal expiry and native state gates still
 apply. Existing approvals cannot bypass the runtime or write restrictions.
 
 History: blank end means now; 1–168 hours; inferred cook window; optional
