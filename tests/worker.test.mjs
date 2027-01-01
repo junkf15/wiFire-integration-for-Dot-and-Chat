@@ -15,6 +15,7 @@ import worker, {
     cognito,
     listGrills,
     nextState,
+    awaitNewDeviceState,
     seal,
     unseal,
 } from "../worker/index.js";
@@ -271,4 +272,31 @@ test("control preflight waits for a newer device timestamp without sending a com
         :{webSocket:ws},new Date(prior*1000).toISOString());
     assert.equal(result.status.time,prior+60);
     assert.deepEqual(sent,[1,8]);
+});
+
+// Repeated MQTT receipts can share a device timestamp for an entire minute.
+// Reopening passive reads avoids dependence on a long-lived upstream socket.
+test("bounded independent passive reads wait for a later device timestamp",async()=>{
+    const prior=1798768093;let now=prior*1000+15000,reads=0,pauses=0;
+    const state=await awaitNewDeviceState(async()=>({status:{time:++reads<9?prior:prior+60}}),
+        new Date(prior*1000).toISOString(),()=>now,async ms=>{now+=ms;pauses++;});
+    assert.equal(state.status.time,prior+60);assert.equal(reads,9);assert.equal(pauses,8);
+});
+
+test("bounded passive reads reject stuck telemetry and do not retry unknown failures",async()=>{
+    const prior=1798768093;let now=prior*1000+15000,reads=0;
+    await assert.rejects(awaitNewDeviceState(async()=>{reads++;return{status:{time:prior}};},
+        new Date(prior*1000).toISOString(),()=>now,async ms=>{now+=ms;}),/No newer device timestamp/);
+    assert.ok(reads<=10);
+    reads=0;
+    await assert.rejects(awaitNewDeviceState(async()=>{reads++;throw Error("test unknown error");},
+        new Date(prior*1000).toISOString(),()=>now,async ms=>{now+=ms;}),/test unknown error/);
+    assert.equal(reads,1);
+});
+
+// A late sample is not usable even if its timestamp advances.
+test("a fresh-looking frame returned after the preflight deadline is rejected",async()=>{
+    const prior=1798768093;let now=prior*1000+15000;
+    await assert.rejects(awaitNewDeviceState(async()=>{now+=66000;return{status:{time:prior+60}};},
+        new Date(prior*1000).toISOString(),()=>now,async ms=>{now+=ms;}),/No newer device timestamp/);
 });

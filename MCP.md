@@ -416,4 +416,6 @@ not just HTTP success; verify native state and check status before further contr
 The private UI displays these locally; each editable setting has a touch/keyboard
 i disclosure. [Field ranges and troubleshooting](docs/DASHBOARD_HELP.md).
 
-Control preflight may wait up to 70 seconds for a strictly newer non-retained controller timestamp. A repeated timestamp is not a new device measurement; expiry, native control changes, and all remaining validation still apply. A rejected step displays the sanitized reason and confirms that no command was sent; an uncertain write is never retried.
+Control preflight may wait up to 65 seconds for a strictly newer non-retained controller timestamp. A repeated timestamp is not a new device measurement; expiry, native control changes, and all remaining validation still apply. A rejected step displays the sanitized reason and confirms that no command was sent; an uncertain write is never retried.
+
+Preflight uses short, independent passive MQTT subscriptions with six-second backoff, bounded by ten reads and a 65-second sample-acceptance window (an in-flight read may finish after the deadline, but that sample is rejected). A short-lived upstream socket no longer requires another owner approval; only the read path repeats. A newer valid device timestamp remains mandatory, and no command is retried. Authentication, subscription and unknown failures fail closed.

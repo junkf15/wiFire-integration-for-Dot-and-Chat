@@ -140,4 +140,6 @@ exact plan in one click. A failed request causes a fresh status check on the
 next explicit authorization rather than an extra checkbox. Failed actions require checking current status and
 native state before authorizing or stepping. See [dashboard troubleshooting](DASHBOARD_HELP.md).
 
-The initial checkpoint may wait passively for a newer controller timestamp (up to 70 seconds); no device command is retried. A preflight rejection pauses the session and displays the underlying sanitized reason. A timed short cook may not accommodate the conservative checkpoint interval or temperature steps; use native controls for any faster adjustment outside that envelope.
+The initial checkpoint may wait passively for a newer controller timestamp (up to 65 seconds); no device command is retried. A preflight rejection pauses the session and displays the underlying sanitized reason. A timed short cook may not accommodate the conservative checkpoint interval or temperature steps; use native controls for any faster adjustment outside that envelope.
+
+Preflight uses short, independent passive MQTT subscriptions with six-second backoff, bounded by ten reads and a 65-second sample-acceptance window (an in-flight read may finish after the deadline, but that sample is rejected). A short-lived upstream socket no longer requires another owner approval; only the read path repeats. A newer valid device timestamp remains mandatory, and no command is retried. Authentication, subscription and unknown failures fail closed.
