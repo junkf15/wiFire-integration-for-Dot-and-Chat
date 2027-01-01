@@ -399,6 +399,8 @@ test("standalone smoke preparation omits probe input and disables its field",asy
     el("control-kind").value="temperature";el("control-kind").onchange();
     assert.equal(el("control-probe").disabled,true);
     el("control-kind").value="keep_warm";el("control-kind").onchange();
+    assert.equal(el("control-probe").disabled,true);
+    el("control-switch").value="true";el("control-switch").onchange();
     assert.equal(el("control-probe").disabled,false);
 });
 
@@ -415,4 +417,18 @@ test("exact temperature proposal requires one explicit onsite authorization clic
     await el("control-approve").onclick();
     assert.equal(calls.filter(c=>c.body.action==="approve").length,1);
     assert.equal(calls.filter(c=>c.body.action==="apply").length,0);
+});
+
+
+test("Keep Warm OFF proposal infers resume, no probe or manual field, one exact authorization click",async()=>{
+    let plan={id:"fixture-resume",status:"pending",requested:{kind:"keep_warm",value:false,resume_f:180},expires_at:new Date(Date.now()+300000).toISOString(),baseline:{control_observation:{model:"Ironwood XL"}}};
+    const {document,calls}=await browserFixture({controlResponse:body=>{
+        if(body.action==="prepare"){assert.equal(body.kind,"keep_warm");assert.equal(body.value,false);assert.equal(Object.hasOwn(body,"resume_f"),false);assert.equal(Object.hasOwn(body,"probe_channel"),false);}
+        if(body.action==="approve"){assert.equal(body.onsite,true);assert.equal(body.exact_change,true);plan={...plan,status:"approved"};}
+        return new Response(JSON.stringify({enabled:true,plan}));
+    }});
+    const el=id=>document.getElementById(id);el("control-kind").value="keep_warm";el("control-switch").value="false";el("control-kind").onchange();
+    await el("control-prepare").onclick();assert.match(el("control-preview").textContent,/resume 180°F/);
+    assert.equal(el("control-probe").disabled,true);assert.equal(el("control-approve").disabled,false);
+    await el("control-approve").onclick();assert.equal(calls.filter(c=>c.body.action==="approve").length,1);
 });

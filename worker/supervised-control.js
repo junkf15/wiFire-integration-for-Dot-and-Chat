@@ -33,9 +33,8 @@ export function controlObservation(raw, receipt, inventoryModel = null, confirme
 
 /**
  * Validate proposal shape and bounds before obtaining a device observation.
- * Inputs: owner-selected grill, exact requested action, probe for Keep Warm
- * (not standalone chamber temperature/Super Smoke), and
- * for Keep Warm off an explicitly confirmed native resume target.
+ * Inputs: owner-selected grill, exact requested action, probe for Keep Warm ON or probe-guided sessions. For Keep Warm OFF the
+ * prior native setpoint is inferred from verified state or supplied for comparison.
  * Output: immutable normalized local proposal. No external calls.
  */
 export function parseAdjustment(args,timedSession=false) {
@@ -44,16 +43,16 @@ export function parseAdjustment(args,timedSession=false) {
         throw new ControlRefusal("Choose a grill from the account inventory.");
     const validProbe=typeof probe_channel === "string" && probe_channel.length>0 && probe_channel.length<=100;
     // Standalone temperature and Super Smoke govern the chamber, rather than
-    // a food endpoint. Keep Warm retains its connected-probe requirement.
-    if (!timedSession && kind==="keep_warm" && !validProbe)
+    // a food endpoint. Keep Warm ON retains its connected-probe requirement.
+    if (!timedSession && kind==="keep_warm" && value===true && !validProbe)
         throw new ControlRefusal("Select a connected probe explicitly. Enter the exact channel from live probe cards (1–100 characters).");
     try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment. Choose Temperature (165–350°F in 5°F steps), or Super Smoke/Keep Warm with On or Off."); }
-    if (kind === "keep_warm" && value === false &&
+    if (kind === "keep_warm" && value === false && resume_f!==undefined && resume_f!==null &&
         (!Number.isInteger(resume_f) || resume_f < 165 || resume_f > 350 || resume_f % 5 !== 0))
         throw new ControlRefusal("Confirm the expected native cooking temperature before resuming from Keep Warm: 165–350°F in 5°F steps, matching the native resume setting.");
     if(confirmed_model!==undefined&&confirmed_model!==null&&!knownGrillModel(confirmed_model))
         throw new ControlRefusal("Confirmed model is not in the manufacturer-verified trial catalog. Use a recognized account model or confirm Ironwood XL only if that is the exact native model.");
-    return {grill_id, kind, value, probe_channel:timedSession||!validProbe?null:probe_channel, timed_only:timedSession, resume_f:kind==="keep_warm"&&!value?resume_f:null,
+    return {grill_id, kind, value, probe_channel:timedSession||!validProbe?null:probe_channel, timed_only:timedSession, resume_f:kind==="keep_warm"&&!value?resume_f??null:null,
         confirmed_model:knownGrillModel(confirmed_model)?.model??null};
 }
 
@@ -84,7 +83,7 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
     const probe = (snapshot.probes ?? []).find(p=>p.channel===plan.probe_channel);
     // Standalone chamber temperature and smoke changes do not need food-temperature evidence.
     // A probe-guided session must still retain its specific approved probe.
-    const requiresProbe=!plan.timed_only&&(plan.kind==="keep_warm"||!!plan.session_id);
+    const requiresProbe=!plan.timed_only&&((plan.kind==="keep_warm"&&plan.value===true)||!!plan.session_id);
     if (requiresProbe && (!probe?.connected || !fresh(probe.temperature_f) || probe.temperature_f < 32 ||
         probe.temperature_f > 250))
         throw new ControlRefusal("The selected probe must be connected and plausible (32–250°F). Check the exact probe channel and seating in the native controller.");
@@ -113,10 +112,44 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
             throw new ControlRefusal("Super Smoke requires Keep Warm off and setpoint 185–225°F.");
     } else if (plan.kind === "keep_warm") {
         if (flags.super_smoke) throw new ControlRefusal("Turn Super Smoke off first.");
-        if (!plan.value && (plan.resume_f < obs.min_f || plan.resume_f > obs.max_f))
+        if (!plan.value && flags.keep_warm && (!Number.isInteger(plan.resume_f)||plan.resume_f%5!==0||plan.resume_f<165||plan.resume_f>350||plan.resume_f < obs.min_f || plan.resume_f > obs.max_f))
             throw new ControlRefusal("Expected resume temperature outside reported model limits.");
     }
     return plan.kind==="temperature" ? snapshot.setpoint_f===plan.value : flags[plan.kind]===plan.value;
+}
+
+/**
+ * Find a corroborated resume setpoint from this same grill's recent manual
+ * cook history. Every used sample must be connected, fault-free, within
+ * the clock tolerance, and contiguous with no gap over ten minutes. At
+ * least two distinct pre-hold device observations must agree. A missing,
+ * conflicting or stale record is not a known resume value.
+ * @returns {number|null} Observed preceding chamber setpoint, never guessed.
+ */
+export function inferResumeFromHistory(snapshot,history){
+    const t=Date.parse(snapshot?.received_at),device=Date.parse(snapshot?.control_observation?.device_at);
+    const validTemp=n=>Number.isInteger(n)&&n%5===0&&n>=165&&n<=350;
+    const good=s=>s?.grill_id===snapshot.grill_id&&s.connected===true&&s.mode==="Manual Cook"&&s.reported_units==="F"&&s.control_observation?.reported_fault===false&&validTemp(s.setpoint_f)&&typeof s.reported_settings?.keep_warm==="boolean"&&s.reported_settings?.super_smoke===false&&Number.isFinite(Date.parse(s.received_at))&&Number.isFinite(Date.parse(s.control_observation?.device_at))&&Math.abs(Date.parse(s.received_at)-Date.parse(s.control_observation.device_at))<=120000;
+    if(!good(snapshot)||snapshot.reported_settings.keep_warm!==true||!Array.isArray(history))return null;
+    const ordered=history.filter(s=>s?.grill_id===snapshot.grill_id&&Date.parse(s.received_at)<=t&&t-Date.parse(s.received_at)<=3600000).sort((a,b)=>Date.parse(b.received_at)-Date.parse(a.received_at));
+    let newerTime=t,newerDevice=device,newer=snapshot,prior=null;
+    for(const s of ordered){
+        const time=Date.parse(s.received_at),clock=Date.parse(s.control_observation?.device_at);
+        if(!good(s)||newerTime-time>600000||clock>newerDevice)return null;
+        if(clock===newerDevice){
+            if(s.setpoint_f!==newer.setpoint_f||s.reported_settings.keep_warm!==newer.reported_settings.keep_warm)return null;
+            continue;
+        }
+        if(newerDevice-clock>600000)return null;
+        if(s.reported_settings.keep_warm){
+            if(prior!==null||s.setpoint_f!==snapshot.setpoint_f)return null;
+        }else{
+            if(prior!==null)return s.setpoint_f===prior?prior:null;
+            prior=s.setpoint_f;
+        }
+        newerTime=time;newerDevice=clock;newer=s;
+    }
+    return null;
 }
 
 /**
@@ -189,18 +222,21 @@ export async function controlAction(action, args, owner, env, deps, browserAppro
             throw new ControlRefusal("Prior adjustment outcome is uncertain or in progress. Check native controller before clearing.");
         const {snapshot}=await deps.readFresh(id,plan.confirmed_model);
         const preparedAt=deps.now?.()??Date.now();
-        if (validateAdjustment(plan,snapshot,preparedAt)) return {enabled,plan:null,note:"Already at requested setting. No command necessary."};
-        if(plan.kind==="keep_warm" && !plan.value && snapshot.reported_settings.keep_warm){
-            // Some controllers report the previous setpoint while holding and
-            // some report 165/180°F. In the latter case only our own latest
-            // verified enabling action can establish the prior setpoint.
+        if(plan.kind==="keep_warm" && !plan.value && snapshot.reported_settings?.keep_warm===true){
+            // Some controllers retain the native resume setpoint during hold.
+            // Otherwise use our verified enable baseline or corroborated
+            // contiguous history from the same grill. No guessed setpoint.
             const previousPlan=previous?.proposal?JSON.parse(previous.proposal):null;
             const previousBaseline=previous?.baseline?JSON.parse(previous.baseline):null;
-            const knownResume=snapshot.setpoint_f>180?snapshot.setpoint_f:
-                previous?.status==="verified"&&previousPlan?.kind==="keep_warm"&&previousPlan.value===true?previousBaseline?.setpoint_f:null;
-            if(knownResume!==plan.resume_f)
-                throw new ControlRefusal("Native resume temperature cannot be independently established; use the native controller.");
+            const priorEnable=previous?.status==="verified"&&previousPlan?.kind==="keep_warm"&&previousPlan.value===true&&preparedAt-previous.attempt_ms<=3600000?previousBaseline?.setpoint_f:null;
+            const observed=snapshot.setpoint_f>180?snapshot.setpoint_f:priorEnable??inferResumeFromHistory(snapshot,await deps.readHistory?.(id));
+            if(!Number.isInteger(observed)||observed<165||observed>350||observed%5!==0)
+                throw new ControlRefusal("The previous cooking setpoint cannot be established from recent grill telemetry. Use the native controller to exit Keep Warm.");
+            if(plan.resume_f!==null&&plan.resume_f!==observed)
+                throw new ControlRefusal("Requested resume temperature does not match the observed previous setpoint. First authorize the actual native resume temperature, then request a separate exact setpoint if needed.");
+            plan.resume_f=observed;
         }
+        if (validateAdjustment(plan,snapshot,preparedAt)) return {enabled,plan:null,note:"Already at requested setting. No command necessary."};
         // Replacing an unconsumed proposal revokes it. An atomic unique
         // partial index prevents a concurrent second active proposal.
         await env.DB.prepare("UPDATE control_plans SET status='cancelled' WHERE user_id=? AND grill_id=? AND status IN ('pending','approved')").bind(owner,id).run();

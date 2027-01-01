@@ -361,8 +361,7 @@ Read-only monitoring remains independent. Write-trial runtime flag
 `WIFIRE_SUPERVISED_CONTROL` is disabled by default. After separate owner
 authorization to trial physical changes, prepare the exact requested action
 via `prepare_grill_adjustment` (grill_id, kind = temperature/super_smoke/
-keep_warm, value = Fahrenheit integer or boolean, probe_channel required for Keep Warm (optional for standalone chamber temperature and Super Smoke), resume_f
-required for Keep Warm off). A fresh state and owner-scoped five-minute
+keep_warm, value = Fahrenheit integer or boolean, probe_channel required for Keep Warm ON (optional for standalone chamber temperature, Super Smoke, and Keep Warm OFF), resume_f optional for Keep Warm OFF when a corroborated previous setpoint can be inferred). A fresh state and owner-scoped five-minute
 proposal are returned; no write. Read status via `get_grill_adjustment`.
 Only the authenticated private webpage allows onsite owner to authorize
 that exact action. The assistant must never approve or impersonate the owner.
@@ -418,3 +417,5 @@ i disclosure. [Field ranges and troubleshooting](docs/DASHBOARD_HELP.md).
 Control preflight may wait up to 65 seconds for a strictly newer non-retained controller timestamp. A repeated timestamp is not a new device measurement; expiry, native control changes, and all remaining validation still apply. A rejected step displays the sanitized reason and confirms that no command was sent; an uncertain write is never retried.
 
 Preflight uses short, independent passive MQTT subscriptions with six-second backoff, bounded by ten reads and a 65-second sample-acceptance window (an in-flight read may finish after the deadline, but that sample is rejected). A short-lived upstream socket no longer requires another owner approval; only the read path repeats. A newer valid device timestamp remains mandatory, and no command is retried. Authentication, subscription and unknown failures fail closed.
+
+Keep Warm OFF may infer the prior setpoint from a verified native value, recent verified enable, or two agreeing pre-hold device samples with contiguous valid manual-cook history (10-minute maximum gap). The proposal displays that expected resume and must be explicitly authorized onsite. A different desired chamber setpoint can be prepared only after the resumed state is independently verified.

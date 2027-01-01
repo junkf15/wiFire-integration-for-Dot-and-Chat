@@ -60,8 +60,7 @@ after a failed request. Never blindly retry an uncertain adjustment.
 | Network, sign-in, service error | Check connection/sign-in and current plan/proposal status; verify native state before attempting another write |
 | Checkpoint paused / expired | Read its recorded reason; check native controller before authorizing a new cook |
 
-The single-adjustment proposal needs a confirmed connected probe for Keep Warm, but not for standalone chamber temperature or Super Smoke. It requires a specific setpoint, 165–350°F in 5°F steps, or On/Off; Keep Warm OFF requires known resume
-temperature. Five-minute proposal expiry and native state gates still
+The single-adjustment proposal needs a confirmed connected probe for Keep Warm ON, but not for standalone chamber temperature, Super Smoke or Keep Warm OFF. It requires a specific setpoint, 165–350°F in 5°F steps, or On/Off; Keep Warm OFF infers and displays a corroborated previous setpoint, or refuses if it is unknown. Five-minute proposal expiry and native state gates still
 apply. Existing approvals cannot bypass the runtime or write restrictions.
 
 History: blank end means now; 1–168 hours; inferred cook window; optional

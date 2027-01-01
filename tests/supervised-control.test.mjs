@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { resolveModelLimits } from "../worker/model-limits.js";
 import { encodeAdjustment, submitAdjustment } from "../worker/control-transport.js";
-import { controlObservation, parseAdjustment, validateAdjustment, verifiedReadback, controlAction } from "../worker/supervised-control.js";
+import { controlObservation, parseAdjustment, validateAdjustment, verifiedReadback, controlAction, inferResumeFromHistory } from "../worker/supervised-control.js";
 
 const start=Date.parse("2026-01-01T12:00:00Z"), owner="fixture-owner", grill="fixture-grill";
 const request={grill_id:grill,kind:"temperature",value:230,probe_channel:"p0"};
@@ -30,22 +30,22 @@ function fixture(enabled=true,hasProbe=true){
             run:async()=>({meta:{changes:Number(stmt.run(...args).changes)}}),
         };}};
     }}};
-    let time=start,setpoint=225,flags={super_smoke:false,keep_warm:false},ambiguous=false,swallow=false,reads=0;
+    let time=start,setpoint=225,flags={super_smoke:false,keep_warm:false},ambiguous=false,swallow=false,reads=0,nativeResume=null,history=[];
     const sent=[];
     const deps={now:()=>time,readFresh:async()=>{
         time+=2000;reads++;
         return {snapshot:sample(time,{setpoint_f:setpoint,grill_f:setpoint,...(!hasProbe?{probes:[]}:{}),reported_settings:{...flags,timer_seconds_remaining:null}}),auth:{idToken:"fixture-bearer"}};
-    },submit:async(id,token,kind,value)=>{
+    },readHistory:async()=>history,submit:async(id,token,kind,value)=>{
         sent.push({id,token,kind,value});
         if(ambiguous)throw Error("Ambiguous timeout");
         if(!swallow){
             if(kind==="temperature")setpoint=value;
-            else flags={...flags,[kind]:value};
+            else {flags={...flags,[kind]:value};if(kind==="keep_warm"&&!value&&nativeResume!==null)setpoint=nativeResume;}
         }
         return true;
     }};
     const call=(action,args,who=owner,browser=false)=>controlAction(action,{grill_id:grill,...args},who,env,deps,browser);
-    return {call,sent,env,advance:ms=>{time+=ms;},override:v=>{setpoint=v;},fail:()=>{ambiguous=true;},ignoreWrite:()=>{swallow=true;},readCount:()=>reads,db};
+    return {call,sent,env,advance:ms=>{time+=ms;},override:v=>{setpoint=v;},nativeWarm:(hold,resume,h)=>{setpoint=hold;nativeResume=resume;history=h;flags={super_smoke:false,keep_warm:true};},fail:()=>{ambiguous=true;},ignoreWrite:()=>{swallow=true;},readCount:()=>reads,db};
 }
 const approve=(f,id)=>f.call("approve",{plan_id:id,onsite:true,native_checked:true,exact_change:true},owner,true);
 
@@ -90,7 +90,8 @@ test("Reject stale, offline, unverified clock, missing probe/capability, incompa
     assert.throws(()=>validateAdjustment({...parseAdjustment({...request,value:275}),session_id:"fixture-session"},sample(start),start),/10°F per checkpoint/);
     const smoke=parseAdjustment({...request,kind:"super_smoke",value:true});
     assert.throws(()=>validateAdjustment(smoke,sample(start,{setpoint_f:275,grill_f:275}),start),/185–225/);
-    assert.throws(()=>parseAdjustment({...request,kind:"keep_warm",value:false}),/resum/);
+    assert.equal(parseAdjustment({...request,kind:"keep_warm",value:false}).resume_f,null);
+    assert.throws(()=>parseAdjustment({...request,kind:"keep_warm",value:false,resume_f:500}),/resum/);
     assert.throws(()=>validateAdjustment(p,sample(start+2000,{setpoint_f:220}),start+2000,sample(start)),/State changed/);
     assert.throws(()=>validateAdjustment(p,sample(start),start,sample(start)),/clock did not advance/);
 });
@@ -252,4 +253,36 @@ test("exact chamber control still limits model, range, smoke, hold and session p
     assert.throws(()=>parseAdjustment({grill_id:grill,kind:"temperature",value:355}),/Unsupported/);
     assert.throws(()=>validateAdjustment({...p,value:190,session_id:"fixture-session",probe_channel:"p0"},low,start),/selected probe/);
     assert.throws(()=>validateAdjustment({...p,session_id:"fixture-session",timed_only:true},low,start),/10°F per checkpoint/);
+});
+
+
+const holdSample=(t,sp,warm)=>sample(t,{setpoint_f:sp,grill_f:180,probes:[],reported_settings:{super_smoke:false,keep_warm:warm,timer_seconds_remaining:null}});
+const resumeHistory=[holdSample(start-11*60000,180,false),holdSample(start-9*60000,180,false),holdSample(start-4*60000,165,true),holdSample(start-60000,165,true)];
+
+test("probe-free Keep Warm OFF infers 180°F from corroborated actual history and verifies resume",async()=>{
+    const f=fixture(true,false);f.nativeWarm(165,180,resumeHistory);
+    const p=(await f.call("prepare",{kind:"keep_warm",value:false})).plan;
+    assert.equal(p.requested.resume_f,180);assert.equal(p.requested.probe_channel,null);
+    await assert.rejects(f.call("apply",{plan_id:p.id}),/approved/);
+    await approve(f,p.id);const result=await f.call("apply",{plan_id:p.id});
+    assert.equal(result.plan.status,"verified");assert.equal(result.plan.result.observed.setpoint_f,180);
+    assert.deepEqual(f.sent.map(({kind,value})=>[kind,value]),[["keep_warm",false]]);
+    // Once off is verified, standalone direct temperature can be prepared.
+    f.advance(121000);const next=(await f.call("prepare",{kind:"temperature",value:350})).plan;
+    await approve(f,next.id);assert.equal((await f.call("apply",{plan_id:next.id})).plan.status,"verified");
+    assert.deepEqual(f.sent.map(({kind,value})=>[kind,value]),[["keep_warm",false],["temperature",350]]);
+});
+
+test("Keep Warm resume does not guess from sparse, conflicting, stale or invalid samples",async()=>{
+    const now=holdSample(start,165,true);
+    assert.equal(inferResumeFromHistory(now,resumeHistory),180);
+    for(const history of [[],resumeHistory.slice(1),[holdSample(start-11*60000,225,false),...resumeHistory.slice(1)],
+        [holdSample(start-40*60000,180,false),holdSample(start-30*60000,180,false),...resumeHistory.slice(2)],
+        [...resumeHistory.slice(0,2),{...resumeHistory[2],mode:"Idle"},resumeHistory[3]]])assert.equal(inferResumeFromHistory(now,history),null);
+    const f=fixture(true,false);f.nativeWarm(165,180,[]);
+    await assert.rejects(f.call("prepare",{kind:"keep_warm",value:false}),/cannot be established/);
+    f.nativeWarm(165,180,resumeHistory);
+    await assert.rejects(f.call("prepare",{kind:"keep_warm",value:false,resume_f:200}),/does not match/);
+    assert.equal(f.sent.length,0);
+    await assert.rejects(f.call("prepare",{kind:"keep_warm",value:true}),/connected probe/);
 });

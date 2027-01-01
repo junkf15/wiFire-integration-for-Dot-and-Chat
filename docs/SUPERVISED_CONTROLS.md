@@ -36,18 +36,17 @@ Keep all auth credentials and owner-specific IDs out of public source.
    be specifically authorized for a supervised real-hardware trial; absent,
    false or any other value refuses all writes. Merge/deployment approval is
    not approval to enable the trial. Existing live monitoring continues.
-3. Select the account-owned grill. Confirm a connected probe for Keep Warm; standalone exact chamber temperature and Super Smoke on/off do not need a probe.
+3. Select the account-owned grill. Confirm a connected probe for Keep Warm ON; standalone exact chamber temperature, Super Smoke on/off and Keep Warm OFF do not need a probe.
    Choose exactly one adjustment: temperature (Fahrenheit, 5°F increments),
-   Super Smoke or Keep Warm (explicit on/off). For Keep Warm off confirm the
-   expected native resume setpoint. Choose **Prepare exact adjustment**.
+   Super Smoke or Keep Warm (explicit on/off). For Keep Warm OFF, the server derives the expected previous setpoint from corroborated grill state and displays it. Choose **Prepare exact adjustment**.
    This obtains fresh passive telemetry and creates a five-minute proposal;
    no physical command is sent. Prepare replaces any unconsumed prior
    proposal for that grill. If the state already matches, nothing is posted.
 4. Verify the exact displayed proposal, native controller/app state, model
    feature support, grill condition, required probe (if any) and alerts. Stay physically onsite.
-   For Keep Warm, food must be fully cooked or removed and holding/resume
+   For Keep Warm ON, food must be fully cooked or removed and holding/resume
    conditions must be safe; check the additional confirmation box for Keep Warm.
-   For direct chamber temperature or Super Smoke, click **Authorize this exact proposal** once to explicitly confirm onsite native checks and the displayed proposal. Only the authenticated same-origin
+   For direct chamber temperature, Super Smoke or Keep Warm OFF, click **Authorize this exact proposal** once to explicitly confirm onsite native checks and the displayed proposal. Only the authenticated same-origin
    browser route can approve. MCP agents may prepare/status/revoke, never
    approve themselves. Authorization is for one proposal, not a cook or
    standing grant.
@@ -73,7 +72,7 @@ Keep all auth credentials and owner-specific IDs out of public source.
   offline. Current source unit must be Fahrenheit. Require trustworthy
   epoch device clock near receipt, advancing between preparation/preflight
   and readback, trustworthy effective device/model limits and known switch flags.
-- For Keep Warm and probe-guided sessions, the connected selected probe must report plausibly; standalone exact chamber temperature and Super Smoke do not require a probe. Connected chamber and
+- For Keep Warm ON and probe-guided sessions, the connected selected probe must report plausibly; standalone exact chamber temperature, Super Smoke and Keep Warm OFF do not require a probe. Connected chamber and
   setpoint must be available. Reject recognized positive fault indications,
   substantial chamber/setpoint discrepancy or known pellet level ≤15%.
   Absence of mapped fault indication is not proof that no faults exist.
@@ -85,8 +84,7 @@ Keep all auth credentials and owner-specific IDs out of public source.
   Keep Warm off and native model support independently confirmed.
 - Keep Warm and Super Smoke cannot be intentionally combined. When resuming
   from Keep Warm, the requested native resume temperature must match known
-  reported previous setpoint or a preceding verified enable proposal's
-  baseline, and fall within the trial/model bounds. Otherwise use native
+  reported previous setpoint, a recent verified enable proposal's baseline, or corroborated contiguous actual cook history; it must fall within the trial/model bounds. Otherwise use native
   controller, not the experimental adapter.
 - No actual grill write if source time/model limit evidence is absent; that is
   a deliberate safety refusal. An HTTP 2xx is merely acknowledgement.
@@ -159,3 +157,5 @@ A fresh MQTT delivery may carry the previous device timestamp. The controller pa
 Preflight uses short, independent passive MQTT subscriptions with six-second backoff, bounded by ten reads and a 65-second sample-acceptance window (an in-flight read may finish after the deadline, but that sample is rejected). A short-lived upstream socket no longer requires another owner approval; only the read path repeats. A newer valid device timestamp remains mandatory, and no command is retried. Authentication, subscription and unknown failures fail closed.
 
 Exact direct chamber temperature changes require a single explicit onsite authorization for the displayed setpoint, not approval of incremental steps. The 165–350°F trial and intersected device limits remain; automatic cook checkpoints retain the bounded 10°F policy.
+
+For a native-entered Keep Warm hold, the resume candidate uses the same grill’s recent observations: two agreeing distinct manual-cook controller timestamps before the hold with a valid contiguous transition and no gap over 10 minutes, within the last hour. This is corroboration, not continuous observation or certainty of the native resume setpoint. The owner reviews that candidate and native state before authorizing. If the observed resumed setpoint differs, do not send another command until independently reconciled. To set a different temperature after hold, first verify the Keep Warm OFF result, then prepare and authorize the exact direct target.
