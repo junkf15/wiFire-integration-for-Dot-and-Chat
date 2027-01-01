@@ -33,8 +33,8 @@ export function controlObservation(raw, receipt, inventoryModel = null, confirme
 
 /**
  * Validate proposal shape and bounds before obtaining a device observation.
- * Inputs: owner-selected grill, exact requested action, probe for temperature
- * and Keep Warm (not a standalone Super Smoke toggle), and
+ * Inputs: owner-selected grill, exact requested action, probe for Keep Warm
+ * (not standalone chamber temperature/Super Smoke), and
  * for Keep Warm off an explicitly confirmed native resume target.
  * Output: immutable normalized local proposal. No external calls.
  */
@@ -43,9 +43,9 @@ export function parseAdjustment(args,timedSession=false) {
     if (typeof grill_id !== "string" || !/^[\w.-]{1,128}$/.test(grill_id))
         throw new ControlRefusal("Choose a grill from the account inventory.");
     const validProbe=typeof probe_channel === "string" && probe_channel.length>0 && probe_channel.length<=100;
-    // Super Smoke changes combustion mode only; live chamber, setpoint,
-    // model, flags, fault and owner-approved exact switch remain mandatory.
-    if (!timedSession && kind!=="super_smoke" && !validProbe)
+    // Standalone temperature and Super Smoke govern the chamber, rather than
+    // a food endpoint. Keep Warm retains its connected-probe requirement.
+    if (!timedSession && kind==="keep_warm" && !validProbe)
         throw new ControlRefusal("Select a connected probe explicitly. Enter the exact channel from live probe cards (1–100 characters).");
     try { encodeAdjustment(kind,value); } catch { throw new ControlRefusal("Unsupported supervised adjustment. Choose Temperature (165–350°F in 5°F steps), or Super Smoke/Keep Warm with On or Off."); }
     if (kind === "keep_warm" && value === false &&
@@ -75,15 +75,16 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
         obs.min_f >= obs.max_f || obs.min_f > snapshot.setpoint_f || obs.max_f < snapshot.setpoint_f)
         throw new ControlRefusal("Manual cook, fresh device clock, Fahrenheit, plausible actual/setpoint and trustworthy device or manufacturer-verified model limits are required. Check native manual mode, units, fault alerts and exact supported model; read live temperatures again.");
     // In addition to native limits, this first trial is limited to 165–350°F,
-    // with ≤25°F per temperature change and no known low hopper or major swing.
+    // with no known low hopper or pre-existing major chamber/setpoint swing.
+    // Exact direct setpoints are distinct from bounded automatic session steps.
     if (snapshot.setpoint_f < 165 || snapshot.setpoint_f > 350 ||
         Math.abs(snapshot.grill_f-snapshot.setpoint_f) > 65 ||
         (fresh(snapshot.pellets_pct) && snapshot.pellets_pct <= 15))
         throw new ControlRefusal("Grill state is outside the supervised trial envelope. Check setpoint 165–350°F, actual chamber within 65°F, and known pellet level above 15%; correct onsite and refresh.");
     const probe = (snapshot.probes ?? []).find(p=>p.channel===plan.probe_channel);
-    // Standalone smoke toggles do not need food-temperature evidence.
+    // Standalone chamber temperature and smoke changes do not need food-temperature evidence.
     // A probe-guided session must still retain its specific approved probe.
-    const requiresProbe=!plan.timed_only&&(plan.kind!=="super_smoke"||!!plan.session_id);
+    const requiresProbe=!plan.timed_only&&(plan.kind==="keep_warm"||!!plan.session_id);
     if (requiresProbe && (!probe?.connected || !fresh(probe.temperature_f) || probe.temperature_f < 32 ||
         probe.temperature_f > 250))
         throw new ControlRefusal("The selected probe must be connected and plausible (32–250°F). Check the exact probe channel and seating in the native controller.");
@@ -97,9 +98,12 @@ export function validateAdjustment(plan, snapshot, now = Date.now(), baseline = 
         device <= Date.parse(baseline.control_observation.device_at)))
         throw new ControlRefusal("State changed or device clock did not advance. Prepare a new proposal.");
     if (plan.kind === "temperature") {
-        if (flags.keep_warm || plan.value < obs.min_f || plan.value > obs.max_f ||
-            Math.abs(plan.value-snapshot.setpoint_f)>25)
-            throw new ControlRefusal("Temperature must be within device limits, within 25°F of current setpoint and Keep Warm off. Choose a smaller adjustment or use the native controller to resume first.");
+        if (flags.keep_warm || !Number.isInteger(plan.value) || plan.value%5!==0 || plan.value<165 || plan.value>350 || plan.value < obs.min_f || plan.value > obs.max_f)
+            throw new ControlRefusal("Exact temperature must be within 165–350°F and effective device limits, with Keep Warm off. Use the native controller to resume first if needed.");
+        // Session logic retains its tighter 10°F per-checkpoint rule and
+        // authorization envelope. This is not relaxed by the direct path.
+        if(plan.session_id&&Math.abs(plan.value-snapshot.setpoint_f)>10)
+            throw new ControlRefusal("Automatic session temperature changes are limited to 10°F per checkpoint.");
         if (flags.super_smoke && (plan.value < 185 || plan.value > 225))
             throw new ControlRefusal("Turn Super Smoke off before leaving the conservative 185–225°F band.");
     } else if (plan.kind === "super_smoke" && plan.value) {

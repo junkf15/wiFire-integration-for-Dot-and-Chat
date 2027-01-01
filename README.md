@@ -137,3 +137,5 @@ disabled actions explain the missing prerequisite. See [Dashboard help](docs/DAS
 **Live preflight:** the controller waits passively for a newer device sample when MQTT repeats its previous timestamp. If no valid new frame arrives, the session pauses with the specific refusal and no command is sent. See [supervised controls](docs/SUPERVISED_CONTROLS.md).
 
 **Super Smoke:** a standalone exact on/off proposal does not require a meat probe. Owner onsite approval, live chamber, setpoint, model, fault/flags, valid range, and independent read-back still apply.
+
+**Direct chamber setpoint:** exact supervised changes within 165–350°F and effective model limits do not require a meat probe or incremental setpoint ramp; the owner must authorize the displayed proposal onsite. Automatic cook checkpoint bounds are unchanged.

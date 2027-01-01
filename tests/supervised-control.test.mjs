@@ -83,10 +83,11 @@ test("Reject stale, offline, unverified clock, missing probe/capability, incompa
         {control_observation:{device_at:null,min_f:165,max_f:500,reported_fault:false}},
         {control_observation:{device_at:new Date(start).toISOString(),min_f:165,max_f:500,reported_fault:true}},
         {control_observation:{device_at:new Date(start).toISOString(),min_f:null,max_f:500,reported_fault:false}},
-        {probes:[]},{pellets_pct:10},{grill_f:400},{reported_settings:{super_smoke:null,keep_warm:false}},
+        {pellets_pct:10},{grill_f:400},{reported_settings:{super_smoke:null,keep_warm:false}},
         {reported_settings:{super_smoke:false,keep_warm:true}}
     ])assert.throws(()=>validateAdjustment(p,sample(start,bad),start));
-    assert.throws(()=>validateAdjustment(parseAdjustment({...request,value:275}),sample(start),start),/within 25/);
+    assert.equal(validateAdjustment(parseAdjustment({...request,value:275}),sample(start),start),false);
+    assert.throws(()=>validateAdjustment({...parseAdjustment({...request,value:275}),session_id:"fixture-session"},sample(start),start),/10°F per checkpoint/);
     const smoke=parseAdjustment({...request,kind:"super_smoke",value:true});
     assert.throws(()=>validateAdjustment(smoke,sample(start,{setpoint_f:275,grill_f:275}),start),/185–225/);
     assert.throws(()=>parseAdjustment({...request,kind:"keep_warm",value:false}),/resum/);
@@ -196,7 +197,8 @@ test("Ironwood XL exact verified catalog safely fills missing/zero limits, prese
     const plan=parseAdjustment({...request,confirmed_model:"Ironwood XL",value:285});
     const snapshot=sample(start,{setpoint_f:275,grill_f:282,control_observation:{...p,device_at:new Date(start).toISOString(),reported_fault:false}});
     assert.equal(validateAdjustment(plan,snapshot,start),false);
-    assert.throws(()=>validateAdjustment({...plan,value:310},snapshot,start),/within 25/);
+    assert.equal(validateAdjustment({...plan,value:310},snapshot,start),false);
+    assert.throws(()=>validateAdjustment({...plan,value:310,session_id:"fixture-session"},snapshot,start),/10°F per checkpoint/);
 });
 
 // Super Smoke is chamber control, not a probe-dependent food endpoint.
@@ -212,7 +214,7 @@ test("standalone Super Smoke toggles require exact approval but no meat probe",a
         f.advance(121000);
     }
     assert.deepEqual(f.sent.map(({kind,value})=>[kind,value]),[["super_smoke",true],["super_smoke",false]]);
-    for(const [kind,value] of [["temperature",230],["keep_warm",true]]){
+    for(const [kind,value] of [["keep_warm",true]]){
         await assert.rejects(f.call("prepare",{kind,value}),/connected probe/);
         await assert.rejects(f.call("prepare",{kind,value,probe_channel:"p0"}),/selected probe/);
     }
@@ -226,4 +228,28 @@ test("probe-free Super Smoke still checks chamber limits, faults, status, and pr
     assert.throws(()=>validateAdjustment(plan,{...noProbe,control_observation:{...noProbe.control_observation,reported_fault:true}},start),/Manual cook/);
     assert.throws(()=>validateAdjustment(plan,{...noProbe,reported_settings:{super_smoke:null,keep_warm:false}},start),/indicators/);
     assert.throws(()=>validateAdjustment({...plan,session_id:"fixture-session",probe_channel:"p0"},noProbe,start),/selected probe/);
+});
+
+
+test("standalone exact 180 to 350°F request needs no probe, submits once only after approval",async()=>{
+    const f=fixture(true,false);f.override(180);
+    const p=(await f.call("prepare",{kind:"temperature",value:350})).plan;
+    assert.equal(p.requested.probe_channel,null);assert.equal(p.requested.value,350);
+    await assert.rejects(f.call("apply",{plan_id:p.id}),/approved/);
+    assert.equal(f.sent.length,0);await approve(f,p.id);
+    assert.equal((await f.call("apply",{plan_id:p.id})).plan.status,"verified");
+    assert.deepEqual(f.sent.map(({kind,value})=>[kind,value]),[["temperature",350]]);
+    await assert.rejects(f.call("apply",{plan_id:p.id}),/approved/);
+});
+
+test("exact chamber control still limits model, range, smoke, hold and session probes",()=>{
+    const p=parseAdjustment({grill_id:grill,kind:"temperature",value:350});
+    const low=sample(start,{setpoint_f:180,grill_f:208,probes:[]});
+    assert.equal(validateAdjustment(p,low,start),false);
+    assert.throws(()=>validateAdjustment(p,{...low,reported_settings:{super_smoke:true,keep_warm:false}},start),/Super Smoke off/);
+    assert.throws(()=>validateAdjustment(p,{...low,reported_settings:{super_smoke:false,keep_warm:true}},start),/Keep Warm off/);
+    assert.throws(()=>validateAdjustment(p,{...low,control_observation:{...low.control_observation,max_f:340}},start),/device limits/);
+    assert.throws(()=>parseAdjustment({grill_id:grill,kind:"temperature",value:355}),/Unsupported/);
+    assert.throws(()=>validateAdjustment({...p,value:190,session_id:"fixture-session",probe_channel:"p0"},low,start),/selected probe/);
+    assert.throws(()=>validateAdjustment({...p,session_id:"fixture-session",timed_only:true},low,start),/10°F per checkpoint/);
 });
