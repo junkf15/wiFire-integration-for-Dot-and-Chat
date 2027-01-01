@@ -361,7 +361,7 @@ Read-only monitoring remains independent. Write-trial runtime flag
 `WIFIRE_SUPERVISED_CONTROL` is disabled by default. After separate owner
 authorization to trial physical changes, prepare the exact requested action
 via `prepare_grill_adjustment` (grill_id, kind = temperature/super_smoke/
-keep_warm, value = Fahrenheit integer or boolean, probe_channel required for temperature and Keep Warm (optional for Super Smoke), resume_f
+keep_warm, value = Fahrenheit integer or boolean, probe_channel required for Keep Warm (optional for standalone chamber temperature and Super Smoke), resume_f
 required for Keep Warm off). A fresh state and owner-scoped five-minute
 proposal are returned; no write. Read status via `get_grill_adjustment`.
 Only the authenticated private webpage allows onsite owner to authorize
@@ -375,8 +375,7 @@ For exact bounds and live acceptance see [supervised controls](docs/SUPERVISED_C
 
 If raw WiFIRE limits are missing or zero, use only the exact independently
 documented model profile. The initial catalog is Ironwood XL (165–500°F per
-Traeger product specs); actual supervised envelope remains 165–350°F and
-≤25°F step. Account inventory supplies model name where available. If absent,
+Traeger product specs); actual supervised direct envelope remains 165–350°F with an exact onsite authorization; session steps remain limited to 10°F. Account inventory supplies model name where available. If absent,
 optional `confirmed_model` in the proposal must be directly confirmed by
 onsite owner as the exact native model; any conflicting returned model blocks
 the proposal. Raw and effective limits and their provenance remain distinct.

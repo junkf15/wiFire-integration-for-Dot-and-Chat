@@ -957,7 +957,7 @@ const tools = [
         inputSchema:{type:"object",properties:{
             grill_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm"]},
             value:{type:["number","boolean"],description:"Temperature in 5°F increments (165–350), or explicit boolean for switch."},
-            probe_channel:{type:"string",description:"User-confirmed connected probe channel, required for temperature and Keep Warm; optional for Super Smoke."},
+            probe_channel:{type:"string",description:"User-confirmed connected probe channel, required for Keep Warm; optional for exact chamber temperature and Super Smoke."},
             confirmed_model:{type:"string",description:"Optional exact model independently confirmed by owner; only reviewed manufacturer profile supported and inventory conflicts fail closed."},
             resume_f:{type:"integer",minimum:165,maximum:350,description:"Required expected native resume temperature for Keep Warm OFF."},
         },required:["grill_id","kind","value"],additionalProperties:false},
@@ -1491,7 +1491,7 @@ const page = `<!doctype html>
                     <p class="muted">Experimental single-use controls. No remote ignition or automatic control. Owner must be onsite, confirm native support and exact proposal, and independently verify the result. Trial disabled by default.</p>
                     <label for="control-model">Confirmed native grill model (optional if returned by account)</label>${fieldHelp("model")}
                     <select id="control-model"><option value="">Use verified account model</option><option value="Ironwood XL">Ironwood XL</option></select>
-                    <label for="control-probe">Confirmed probe channel (not needed for Super Smoke)</label>${fieldHelp("probe")}
+                    <label for="control-probe">Confirmed probe channel (Keep Warm only)</label>${fieldHelp("probe")}
                     <input id="control-probe" placeholder="Enter the selected probe channel" />
                     <label for="control-kind">Adjustment</label>${fieldHelp("kind")}
                     <select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option></select>
@@ -1504,7 +1504,8 @@ const page = `<!doctype html>
                     <p id="control-preview" class="muted" role="status">No proposal loaded. Preview sends no command.</p>
                     <p id="control-error" class="action-error" role="alert"></p>
                     <p id="control-readiness" class="muted" role="status">Prepare or check an exact proposal to see authorization requirements.</p>
-                    <label><input id="control-confirm" type="checkbox" /> I am onsite, checked the native model, feature, current settings, any required probe and alerts, and authorize this exact change. For Keep Warm, food is cooked or removed and the resume temperature is safe.</label>${fieldHelp("confirm")}
+                    <p class="muted">For temperature or Super Smoke, tapping Authorize confirms that you are onsite, have checked native model, feature, current settings and alerts, and approve the exact displayed proposal.</p>
+                    <label><input id="control-confirm" type="checkbox" /> For Keep Warm or uncertain outcome acknowledgement: I am onsite, checked native model, required probe, settings and alerts; food is cooked or removed and any resume temperature is safe.</label>${fieldHelp("confirm")}
                     <button id="control-approve" disabled>Authorize this exact proposal</button>
                     <button id="control-apply" disabled>Apply authorized adjustment</button>
                     <button id="control-direct" disabled>Authorize and apply now</button>
@@ -1569,9 +1570,10 @@ const page = `<!doctype html>
                 const input=byId("session-"+field);
                 input.oninput=input.onchange=()=>{sessionEdited=true;sessionReadiness();};
             }
+            byId("control-probe").disabled=byId("control-kind").value!=="keep_warm";
             for(const field of controlInputs)byId("control-"+field).onchange=()=>{
                 controlEdited=true; byId("control-confirm").checked=false;
-                byId("control-probe").disabled=byId("control-kind").value==="super_smoke";
+                byId("control-probe").disabled=byId("control-kind").value!=="keep_warm";
                 controlReadiness();
             };
             byId("control-confirm").onchange=()=>controlReadiness();
@@ -2011,16 +2013,17 @@ const page = `<!doctype html>
             function controlReadiness(){
                 const p=controlPlan, status=p?.status;
                 const expired=!!p&&Date.now()>=Date.parse(p.expires_at);
+                const singleClick=["temperature","super_smoke"].includes(p?.requested?.kind);
                 byId("control-readiness").textContent=!select.value?"Choose a grill first.":!p?"Prepare or check an exact proposal.":
                     ["uncertain","executing"].includes(status)?"Check the native controller. Never retry an unresolved write; acknowledge only after verifying onsite.":
                     expired?"Proposal expired. Prepare a new one.":
                     controlEdited?"Inputs changed. Prepare a new proposal.":
                     controlStatusUnknown?"Last request failed. Check proposal status and native settings before any further action.":
                     !trialEnabled?"Supervised trial runtime is disabled. Ask the integration owner to enable a specific onsite trial.":
-                    status==="pending"&&!byId("control-confirm").checked?"Review the exact proposal and check the onsite confirmation.":
+                    status==="pending"&&!singleClick&&!byId("control-confirm").checked?"Review the exact proposal and check the onsite confirmation.":
                     status==="pending"?"Ready to authorize this exact proposal.":status==="approved"?"Exact proposal approved; apply once and verify native read-back.":"Proposal status: "+status+".";
                 const blocked=!trialEnabled||expired||controlEdited||controlStatusUnknown;
-                byId("control-approve").disabled=blocked||status!=="pending"||!byId("control-confirm").checked;
+                byId("control-approve").disabled=blocked||status!=="pending"||(!singleClick&&!byId("control-confirm").checked);
                 byId("control-direct").disabled=byId("control-approve").disabled;
                 byId("control-apply").disabled=blocked||status!=="approved";
                 byId("control-revoke").disabled=!["pending","approved"].includes(status);
@@ -2032,7 +2035,7 @@ const page = `<!doctype html>
                 if(action==="prepare"){
                     body.kind=byId("control-kind").value;
                     body.value=body.kind==="temperature"?requiredNumber("control-temp","setpoint (165–350°F, 5°F steps)"):byId("control-switch").value==="true";
-                    if(body.kind!=="super_smoke")body.probe_channel=byId("control-probe").value.trim();
+                    if(body.kind==="keep_warm")body.probe_channel=byId("control-probe").value.trim();
                     if(byId("control-model").value)body.confirmed_model=byId("control-model").value;
                     if(body.kind==="keep_warm"&&!body.value) body.resume_f=requiredNumber("control-temp","native resume temperature (165–350°F, 5°F steps)");
                     byId("control-confirm").checked=false; controlEdited=true; controlReadiness();
@@ -2041,7 +2044,10 @@ const page = `<!doctype html>
                     if(["approve","apply"].includes(action)&&controlEdited)throw Error("Inputs changed. Prepare a new exact proposal.");
                     if(["approve","apply"].includes(action)&&controlStatusUnknown)throw Error("Check proposal status and native controller first; the previous request failed.");
                     body.plan_id=controlPlan.id;
-                    body.onsite=body.native_checked=body.exact_change=byId("control-confirm").checked===true;
+                    // A deliberate click on the exact proposal authorization is
+                    // the owner's onsite confirmation for chamber-only changes.
+                    const singleClick=action==="approve"&&["temperature","super_smoke"].includes(controlPlan.requested?.kind);
+                    body.onsite=body.native_checked=body.exact_change=singleClick||byId("control-confirm").checked===true;
                 }
                 const result=await api("/supervised-control",body);
                 if(action==="prepare")controlEdited=false;

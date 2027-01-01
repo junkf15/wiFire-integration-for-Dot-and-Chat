@@ -706,7 +706,7 @@
                 }
             },
             "caveats": [
-                "Confirm required probe (not needed for Super Smoke), feature, and exact action; no generic command argument.",
+                "Confirm required probe (Keep Warm only), feature, and exact action; no generic command argument.",
                 "Owner must authorize in private dashboard; source merge is not authorization."
             ],
             "name": "prepare_grill_adjustment",
@@ -734,7 +734,7 @@
                     },
                     "probe_channel": {
                         "type": "string",
-                        "description": "User-confirmed connected probe channel, required for temperature and Keep Warm; optional for Super Smoke."
+                        "description": "User-confirmed connected probe channel, required for Keep Warm; optional for exact chamber temperature and Super Smoke."
                     },
                     "confirmed_model": {
                         "type": "string",

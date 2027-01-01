@@ -397,5 +397,22 @@ test("standalone smoke preparation omits probe input and disables its field",asy
     assert.equal(req.body.kind,"super_smoke");assert.equal(req.body.value,false);
     assert.equal(Object.hasOwn(req.body,"probe_channel"),false);
     el("control-kind").value="temperature";el("control-kind").onchange();
+    assert.equal(el("control-probe").disabled,true);
+    el("control-kind").value="keep_warm";el("control-kind").onchange();
     assert.equal(el("control-probe").disabled,false);
+});
+
+
+test("exact temperature proposal requires one explicit onsite authorization click",async()=>{
+    let plan={id:"fixture-plan",status:"pending",requested:{kind:"temperature",value:350},expires_at:new Date(Date.now()+300000).toISOString(),baseline:{control_observation:{model:"Ironwood XL"}}};
+    const {document,calls}=await browserFixture({controlResponse:body=>{
+        if(body.action==="approve"){assert.equal(body.onsite,true);assert.equal(body.native_checked,true);assert.equal(body.exact_change,true);plan={...plan,status:"approved"};}
+        return new Response(JSON.stringify({enabled:true,plan}));
+    }});
+    const el=id=>document.getElementById(id);
+    assert.equal(el("control-confirm").checked,false);assert.equal(el("control-approve").disabled,false);
+    assert.equal(calls.filter(c=>c.body.action==="approve").length,0);
+    await el("control-approve").onclick();
+    assert.equal(calls.filter(c=>c.body.action==="approve").length,1);
+    assert.equal(calls.filter(c=>c.body.action==="apply").length,0);
 });

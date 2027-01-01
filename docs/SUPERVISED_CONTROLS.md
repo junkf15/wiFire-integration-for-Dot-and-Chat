@@ -36,7 +36,7 @@ Keep all auth credentials and owner-specific IDs out of public source.
    be specifically authorized for a supervised real-hardware trial; absent,
    false or any other value refuses all writes. Merge/deployment approval is
    not approval to enable the trial. Existing live monitoring continues.
-3. Select the account-owned grill. Confirm a connected probe for temperature or Keep Warm; standalone Super Smoke on/off does not need a probe.
+3. Select the account-owned grill. Confirm a connected probe for Keep Warm; standalone exact chamber temperature and Super Smoke on/off do not need a probe.
    Choose exactly one adjustment: temperature (Fahrenheit, 5°F increments),
    Super Smoke or Keep Warm (explicit on/off). For Keep Warm off confirm the
    expected native resume setpoint. Choose **Prepare exact adjustment**.
@@ -46,8 +46,8 @@ Keep all auth credentials and owner-specific IDs out of public source.
 4. Verify the exact displayed proposal, native controller/app state, model
    feature support, grill condition, required probe (if any) and alerts. Stay physically onsite.
    For Keep Warm, food must be fully cooked or removed and holding/resume
-   conditions must be safe. Check the three confirmation boxes and click
-   **Authorize this exact proposal**. Only the authenticated same-origin
+   conditions must be safe; check the additional confirmation box for Keep Warm.
+   For direct chamber temperature or Super Smoke, click **Authorize this exact proposal** once to explicitly confirm onsite native checks and the displayed proposal. Only the authenticated same-origin
    browser route can approve. MCP agents may prepare/status/revoke, never
    approve themselves. Authorization is for one proposal, not a cook or
    standing grant.
@@ -73,12 +73,12 @@ Keep all auth credentials and owner-specific IDs out of public source.
   offline. Current source unit must be Fahrenheit. Require trustworthy
   epoch device clock near receipt, advancing between preparation/preflight
   and readback, trustworthy effective device/model limits and known switch flags.
-- For temperature and Keep Warm one-shot changes and probe-guided sessions, the connected selected probe must report plausibly; Super Smoke one-shot toggles do not require a probe. Connected chamber and
+- For Keep Warm and probe-guided sessions, the connected selected probe must report plausibly; standalone exact chamber temperature and Super Smoke do not require a probe. Connected chamber and
   setpoint must be available. Reject recognized positive fault indications,
   substantial chamber/setpoint discrepancy or known pellet level ≤15%.
   Absence of mapped fault indication is not proof that no faults exist.
 - Setpoint trial envelope 165–350°F inside independently established model/device limits; direct
-  temperature change ≤25°F per adjustment, Keep Warm off. No raising above
+  temperature change exact owner-approved setpoint anywhere within that envelope, Keep Warm off. Automatic session steps remain limited to 10°F. No raising above
   or lowering below trial envelope. If Super Smoke is on, stay within
   185–225°F until explicitly disabled.
 - Super Smoke may be enabled only in the conservative 185–225°F band with
@@ -134,15 +134,14 @@ generic factory default.
 
 Any positive native limits still intersect (can only narrow) the documented
 range; contradictory, malformed, negative or conflicting model information
-fails closed. The supervised conservative 165–350°F envelope, 25°F max step,
-5°F increments, active manual mode, advancing timestamps, connected selected
-probe, runtime gate, exact browser authorization, atomic claim, dwell and
+fails closed. The supervised conservative 165–350°F direct envelope, 10°F maximum automatic session step,
+5°F increments, active manual mode, advancing timestamps, a connected selected
+probe when needed, runtime gate, exact browser authorization, atomic claim, dwell and
 readback remain unchanged. This resolves missing/zero metadata without
 asserting a nonexistent device-reported range. A model profile is not
 evidence of successful physical write.
 
-The one-shot browser now uses a single combined exact-change acknowledgement,
-and a combined authorize-and-apply action is available. A distinct bounded
+The one-shot browser uses a single exact authorization gesture for chamber temperature and Super Smoke, and a combined authorize-and-apply action is available. Keep Warm and uncertain outcome acknowledgement retain an explicit checkbox. A distinct bounded
 cook authorization is in [cook sessions](COOK_SESSION.md); don't confuse
 session approval with unlimited controller authority or real-time monitoring.
 
@@ -158,3 +157,5 @@ resend. See [dashboard troubleshooting](DASHBOARD_HELP.md).
 A fresh MQTT delivery may carry the previous device timestamp. The controller passively waits up to 65 seconds for a strictly newer, non-retained device frame before a write. It still checks freshness, native settings, authorization and expiry; a timeout or repeated timestamp fails closed without sending a command. The dwell interval is recorded at the actual submission attempt. The session surfaces the sanitized reason for a refusal rather than a generic error. This is not a command retry or an unattended control path.
 
 Preflight uses short, independent passive MQTT subscriptions with six-second backoff, bounded by ten reads and a 65-second sample-acceptance window (an in-flight read may finish after the deadline, but that sample is rejected). A short-lived upstream socket no longer requires another owner approval; only the read path repeats. A newer valid device timestamp remains mandatory, and no command is retried. Authentication, subscription and unknown failures fail closed.
+
+Exact direct chamber temperature changes require a single explicit onsite authorization for the displayed setpoint, not approval of incremental steps. The 165–350°F trial and intersected device limits remain; automatic cook checkpoints retain the bounded 10°F policy.
