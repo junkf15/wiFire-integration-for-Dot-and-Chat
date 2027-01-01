@@ -957,10 +957,10 @@ const tools = [
         description: "Prepare ONE exact supervised temperature, Super Smoke/Keep Warm adjustment, or normal shutdown cycle. Re-reads actual state and creates a five-minute proposal; cannot perform a physical write. Owner must approve exact proposal onsite on private dashboard. No automatic control or ignition.",
         inputSchema:{type:"object",properties:{
             grill_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm","shutdown"]},
-            value:{type:["number","boolean"],description:"Temperature in 5°F increments (165–350), explicit boolean for switch, or true for native shutdown."},
+            value:{type:["number","boolean"],description:"Temperature in 5°F increments (165–500), explicit boolean for switch, or true for native shutdown."},
             probe_channel:{type:"string",description:"User-confirmed connected probe channel, required for Keep Warm ON; optional for exact chamber temperature, Super Smoke, and Keep Warm OFF."},
             confirmed_model:{type:"string",description:"Optional exact model independently confirmed by owner; only reviewed manufacturer profile supported and inventory conflicts fail closed."},
-            resume_f:{type:"integer",minimum:165,maximum:350,description:"Optional expected native resume temperature for Keep Warm OFF; inferred from recent corroborated grill state if omitted."},
+            resume_f:{type:"integer",minimum:165,maximum:500,description:"Optional expected native resume temperature for Keep Warm OFF; inferred from recent corroborated grill state if omitted."},
         },required:["grill_id","kind","value"],additionalProperties:false},
         annotations:{readOnlyHint:false,destructiveHint:false},
     },
@@ -990,9 +990,9 @@ const tools = [
             probe_channel:{type:"string"},target_f:{type:"number",description:"Owner-selected food temperature in °F; guidance is advisory."},
             finish_at:{type:"string",format:"date-time",description:"Target cook completion time before any planned rest."},
             expires_at:{type:"string",format:"date-time",description:"No new writes after this time (max six hours)."},
-            min_f:{type:"integer",minimum:165,maximum:350},max_f:{type:"integer",minimum:165,maximum:350},
-            timed_setpoint_f:{type:"integer",minimum:165,maximum:350},
-            timed_stages:{type:"array",maxItems:8,description:"Optional timed recipe transitions; increasing future timestamps before finish, each within approved setpoint range.",items:{type:"object",properties:{start_at:{type:"string",format:"date-time"},setpoint_f:{type:"integer",minimum:165,maximum:350}},required:["start_at","setpoint_f"],additionalProperties:false}},
+            min_f:{type:"integer",minimum:165,maximum:500},max_f:{type:"integer",minimum:165,maximum:500},
+            timed_setpoint_f:{type:"integer",minimum:165,maximum:500},
+            timed_stages:{type:"array",maxItems:8,description:"Optional timed recipe transitions; increasing future timestamps before finish, each within approved setpoint range.",items:{type:"object",properties:{start_at:{type:"string",format:"date-time"},setpoint_f:{type:"integer",minimum:165,maximum:500}},required:["start_at","setpoint_f"],additionalProperties:false}},
             allow_smoke:{type:"boolean"},allow_warm:{type:"boolean"},prefer_smoke:{type:"boolean"},
             confirmed_model:{type:"string"},
         },required:["grill_id","mode","finish_at","expires_at","min_f","max_f","allow_smoke","allow_warm","prefer_smoke"],additionalProperties:false},
@@ -1013,7 +1013,7 @@ const tools = [
     {
         name:"set_cook_direction",
         description:"Record an explicit owner direction within active cook session. Temperature and smoke preference persist until replaced or resume_plan:true; no immediate hardware write. Next authorized checkpoint may apply within envelope. Keep Warm on requires owner's independently verified food doneness; off requires known resume setpoint.",
-        inputSchema:{type:"object",properties:{grill_id:{type:"string"},session_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm","resume_plan"]},value:{type:["number","boolean"]},food_verified:{type:"boolean"},resume_f:{type:"integer",minimum:165,maximum:350}},required:["grill_id","session_id","kind","value"],additionalProperties:false},
+        inputSchema:{type:"object",properties:{grill_id:{type:"string"},session_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm","resume_plan"]},value:{type:["number","boolean"]},food_verified:{type:"boolean"},resume_f:{type:"integer",minimum:165,maximum:500}},required:["grill_id","session_id","kind","value"],additionalProperties:false},
         annotations:{readOnlyHint:false,destructiveHint:false},
     },
     {
@@ -1470,12 +1470,12 @@ const page = `<!doctype html>
                     <label for="session-mode">Cook mode</label>${fieldHelp("mode")}<select id="session-mode"><option value="probe">Probe guided</option><option value="timed">Timed recipe (no probe)</option></select>
                     <label for="session-probe">Confirmed probe channel (probe guided only)</label>${fieldHelp("probe")}<input id="session-probe" placeholder="p0" />
                     <label for="session-target">Probe target °F (probe guided only)</label>${fieldHelp("target")}<input id="session-target" type="number" step="any" value="145" />
-                    <label for="session-timed">Recipe setpoint °F (timed only)</label>${fieldHelp("timed")}<input id="session-timed" type="number" min="165" max="350" step="5" value="225" />
+                    <label for="session-timed">Recipe setpoint °F (timed only)</label>${fieldHelp("timed")}<input id="session-timed" type="number" min="165" max="500" step="5" value="225" />
                     <details><summary>Optional timed recipe stages</summary><label for="session-stages">Stage starts (JSON, normally prepared in chat)</label>${fieldHelp("stages")}<textarea id="session-stages" placeholder='[]'></textarea><p class="muted">Each stage has start_at (ISO date/time) and setpoint_f. Leave blank for one setpoint.</p></details>
                     <label for="session-finish">Desired cook completion (before rest, local)</label>${fieldHelp("finish")}<input id="session-finish" type="datetime-local" />
                     <label for="session-expiry">Authorization ends (local)</label>${fieldHelp("expiry")}<input id="session-expiry" type="datetime-local" />
-                    <label for="session-min">Allowed minimum °F</label>${fieldHelp("min")}<input id="session-min" type="number" min="165" max="350" step="5" value="185" />
-                    <label for="session-max">Allowed maximum °F</label>${fieldHelp("max")}<input id="session-max" type="number" min="165" max="350" step="5" value="300" />
+                    <label for="session-min">Allowed minimum °F</label>${fieldHelp("min")}<input id="session-min" type="number" min="165" max="500" step="5" value="165" />
+                    <label for="session-max">Allowed maximum °F</label>${fieldHelp("max")}<input id="session-max" type="number" min="165" max="500" step="5" value="300" />
                     <label><input type="checkbox" id="session-smoke" /> Allow Super Smoke (requires separately verified hardware capability)</label>${fieldHelp("smoke")}
                     <label><input type="checkbox" id="session-prefer-smoke" /> Prefer Super Smoke when in its supported range</label>${fieldHelp("preferSmoke")}
                     <label><input type="checkbox" id="session-warm" /> Allow Keep Warm after explicit independently checked holding direction</label>${fieldHelp("warm")}
@@ -1499,7 +1499,7 @@ const page = `<!doctype html>
                     <label for="control-kind">Adjustment</label>${fieldHelp("kind")}
                     <select id="control-kind"><option value="temperature">Temperature</option><option value="super_smoke">Super Smoke</option><option value="keep_warm">Keep Warm</option><option value="shutdown">Start normal shutdown cycle</option></select>
                     <label for="control-temp">Setpoint °F (Keep Warm OFF resumes previous setting)</label>${fieldHelp("temp")}
-                    <input id="control-temp" type="number" min="165" max="350" step="5" value="225" />
+                    <input id="control-temp" type="number" min="165" max="500" step="5" value="225" />
                     <label for="control-switch">Requested switch state</label>${fieldHelp("toggle")}
                     <select id="control-switch"><option value="true">On</option><option value="false">Off</option></select>
                     <button id="control-prepare" class="secondary">Prepare exact adjustment</button>
@@ -1938,14 +1938,14 @@ const page = `<!doctype html>
                     body.probe_channel=byId("session-probe").value.trim();
                     if(body.mode==="probe")body.target_f=requiredNumber("session-target","probe target in °F");
                     if(body.mode==="timed"){
-                        body.timed_setpoint_f=requiredNumber("session-timed","timed recipe setpoint (165–350°F, 5°F steps)");
+                        body.timed_setpoint_f=requiredNumber("session-timed","timed recipe setpoint (165–500°F, 5°F steps)");
                         const stages=byId("session-stages").value.trim();
                         if(stages){try{body.timed_stages=JSON.parse(stages);}catch{throw Error("Timed stages must be valid JSON with start_at and setpoint_f.");}}
                     }
                     body.finish_at=requiredDate("session-finish","desired cook completion");
                     body.expires_at=requiredDate("session-expiry","authorization end");
-                    body.min_f=requiredNumber("session-min","allowed minimum (165–350°F, 5°F steps)");
-                    body.max_f=requiredNumber("session-max","allowed maximum (165–350°F, 5°F steps)");
+                    body.min_f=requiredNumber("session-min","allowed minimum (165–500°F, 5°F steps)");
+                    body.max_f=requiredNumber("session-max","allowed maximum (165–500°F, 5°F steps)");
                     sessionEdited=true; sessionReadiness();
                     body.allow_smoke=byId("session-smoke").checked===true;body.allow_warm=byId("session-warm").checked===true;
                     body.prefer_smoke=byId("session-prefer-smoke").checked===true;
@@ -2041,7 +2041,7 @@ const page = `<!doctype html>
                 const body={grill_id:select.value,action};
                 if(action==="prepare"){
                     body.kind=byId("control-kind").value;
-                    body.value=body.kind==="shutdown"?true:body.kind==="temperature"?requiredNumber("control-temp","setpoint (165–350°F, 5°F steps)"):byId("control-switch").value==="true";
+                    body.value=body.kind==="shutdown"?true:body.kind==="temperature"?requiredNumber("control-temp","setpoint (165–500°F, 5°F steps)"):byId("control-switch").value==="true";
                     if(body.kind==="keep_warm"&&body.value===true)body.probe_channel=byId("control-probe").value.trim();
                     if(byId("control-model").value)body.confirmed_model=byId("control-model").value;
                     // Keep Warm OFF gets the previously observed setpoint from

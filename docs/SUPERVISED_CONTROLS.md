@@ -14,8 +14,8 @@ normally 165°F and 180°F on some newer models. Turning Keep Warm off can resum
 a previous cooking setpoint; confirm that setting independently. Do not treat
 a chamber setting as verified food safety or use Keep Warm to cook raw food.
 [Super Smoke](https://support.traeger.com/hc/en-us/articles/4407213220507-Super-Smoke)
-works only on supported grills, within 165–225°F or 185–225°F on Woodridge;
-the supervised trial uses the conservative common 185–225°F band for activation.
+works only on supported grills, within 165–225°F; other models may differ;
+the supervised trial uses the manufacturer-documented 165–225°F band for Ironwood XL activation.
 See [Grill Fires](https://support.traeger.com/hc/en-us/articles/4407213071387-Grill-Fires).
 Keep native safety alerts and physical supervision active.
 
@@ -76,11 +76,11 @@ Keep all auth credentials and owner-specific IDs out of public source.
   setpoint must be available. Reject recognized positive fault indications,
   substantial chamber/setpoint discrepancy or known pellet level ≤15%.
   Absence of mapped fault indication is not proof that no faults exist.
-- Setpoint trial envelope 165–350°F inside independently established model/device limits; direct
+- Ironwood XL setpoint envelope 165–500°F inside independently established model/device limits; direct
   temperature change exact owner-approved setpoint anywhere within that envelope, Keep Warm off. Automatic session steps remain limited to 10°F. No raising above
   or lowering below trial envelope. If Super Smoke is on, stay within
-  185–225°F until explicitly disabled.
-- Super Smoke may be enabled only in the conservative 185–225°F band with
+  165–225°F until explicitly disabled.
+- Super Smoke may be enabled only in the documented Ironwood XL 165–225°F band with
   Keep Warm off and native model support independently confirmed.
 - Keep Warm and Super Smoke cannot be intentionally combined. When resuming
   from Keep Warm, the requested native resume temperature must match known
@@ -132,7 +132,7 @@ generic factory default.
 
 Any positive native limits still intersect (can only narrow) the documented
 range; contradictory, malformed, negative or conflicting model information
-fails closed. The supervised conservative 165–350°F direct envelope, 10°F maximum automatic session step,
+fails closed. The documented Ironwood XL 165–500°F direct envelope, 10°F maximum automatic session step,
 5°F increments, active manual mode, advancing timestamps, a connected selected
 probe when needed, runtime gate, exact browser authorization, atomic claim, dwell and
 readback remain unchanged. This resolves missing/zero metadata without
@@ -156,7 +156,7 @@ A fresh MQTT delivery may carry the previous device timestamp. The controller pa
 
 Preflight uses short, independent passive MQTT subscriptions with six-second backoff, bounded by ten reads and a 65-second sample-acceptance window (an in-flight read may finish after the deadline, but that sample is rejected). A short-lived upstream socket no longer requires another owner approval; only the read path repeats. A newer valid device timestamp remains mandatory, and no command is retried. Authentication, subscription and unknown failures fail closed.
 
-Exact direct chamber temperature changes require a single explicit onsite authorization for the displayed setpoint, not approval of incremental steps. The 165–350°F trial and intersected device limits remain; automatic cook checkpoints retain the bounded 10°F policy.
+Exact direct chamber temperature changes require a single explicit onsite authorization for the displayed setpoint, not approval of incremental steps. The 165–500°F model range and intersected device limits remain; automatic cook checkpoints retain the bounded 10°F policy.
 
 For a native-entered Keep Warm hold, the resume candidate uses the same grill’s recent observations: two agreeing distinct manual-cook controller timestamps before the hold with a valid contiguous transition and no gap over 10 minutes, within the last hour. This is corroboration, not continuous observation or certainty of the native resume setpoint. The owner reviews that candidate and native state before authorizing. If the observed resumed setpoint differs, do not send another command until independently reconciled. To set a different temperature after hold, first verify the Keep Warm OFF result, then prepare and authorize the exact direct target.
 

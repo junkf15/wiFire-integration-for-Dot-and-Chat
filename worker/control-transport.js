@@ -16,7 +16,7 @@ const COMMAND_ORIGIN = "https://mobile-iot-api.iot.traegergrills.io";
  */
 export function encodeAdjustment(kind, value) {
     if (kind === "temperature" && Number.isInteger(value) && value >= 165 &&
-        value <= 350 && value % 5 === 0) return "11," + value;
+        value <= 500 && value % 5 === 0) return "11," + value;
     if (kind === "super_smoke" && typeof value === "boolean") return value ? "20" : "21";
     if (kind === "keep_warm" && typeof value === "boolean") return value ? "18" : "19";
     // Native orderly cooldown only; false never restarts or cancels shutdown.

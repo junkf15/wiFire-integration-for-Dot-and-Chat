@@ -130,7 +130,7 @@ test("Acknowledged but initially stale readback is reconciled later without rese
 test("Cook preparation explains specific field and live-state refusals without writes",async()=>{
     const cases=[
         [{min_f:166},/minimum.*5°F steps/],
-        [{max_f:351},/maximum.*165–350/],
+        [{max_f:501},/maximum.*165–500/],
         [{min_f:300,max_f:200},/minimum exceeds maximum/],
         [{finish_at:"invalid"},/completion.*future/],
         [{expires_at:new Date(start+hour).toISOString()},/at or after/],
@@ -266,4 +266,11 @@ test("15-minute cadence stays bounded and missed 40-minute window halts future c
     f.advance(10*60000);await f.call("step",{session_id:s.id});assert.equal(f.sent.length,2);
     f.advance(41*60000);const r=await f.call("step",{session_id:s.id});
     assert.equal(r.session.status,"paused");assert.equal(f.sent.length,2);
+});
+
+test("Ironwood XL full cook envelope and smoke preference at native low setpoint",()=>{
+    const spec=parseCookSpec({...params,max_f:500,timed_setpoint_f:165,allow_smoke:true,prefer_smoke:true},start);
+    assert.deepEqual(chooseCookAction(spec,state(start,165),[],start),{kind:"super_smoke",value:true,reason:"Authorized smoke preference"});
+    const staged=parseCookSpec({...params,max_f:500,timed_setpoint_f:500},start);
+    assert.equal(chooseCookAction(staged,state(start,450),[],start).value,460);
 });

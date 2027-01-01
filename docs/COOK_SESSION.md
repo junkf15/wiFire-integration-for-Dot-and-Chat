@@ -15,7 +15,7 @@ command, indefinite permission, unattended heating, or emergency safety logic.
 1. Owner or agent prepares a draft with known account grill, exact model if
    inventory lacks it, cook mode, target/recipe, expected finish timestamp
    **before resting**, expiry (maximum six hours), and permitted chamber
-   minimum/maximum in 5°F steps, restricted to 165–350°F and actual effective
+   minimum/maximum in 5°F steps, restricted to 165–500°F and actual effective
    device/manufacturer limits. For serving at 6:30 after a 20-minute rest,
    use 6:10 as the target cooking-completion time.
 2. If a confirmed connected meat probe is present, use **Probe guided** mode.
@@ -85,7 +85,7 @@ heating changes and remind owner to independently verify food.
 **Super Smoke** can be a preferred flavor setting only if the owner explicitly
 permits it *and* separate on/off hardware trials have been verified
 (`WIFIRE_VERIFIED_SUPER_SMOKE=yes` after explicit acceptance). It may turn
-on/off within 185–225°F and the approved range, never combined with Keep Warm.
+on/off within 165–225°F and the approved range, never combined with Keep Warm.
 If moving out of smoke range, first turn it off only if allowed; the next
 checkpoint can adjust temperature. **Keep Warm** requires independently
 verified hardware acceptance (`WIFIRE_VERIFIED_KEEP_WARM=yes`), explicit
