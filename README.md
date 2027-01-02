@@ -167,3 +167,13 @@ reviewed model. Device-reported narrower limits, fresh telemetry, native
 override, an owner-approved cook envelope and uncertain-write blocking remain.
 See [Traeger Ironwood XL](https://www.traeger.com/pellet-grills/ironwood-xl)
 and [Super Smoke](https://support.traeger.com/hc/en-us/articles/4407213220507-Super-Smoke).
+
+### Project chat authorization
+
+The app is available in authorized project chats via the WiFIRE Cook Monitor
+app picker. Set the production environment variable `WIFIRE_DASHBOARD_ORIGIN`
+to the verified HTTPS owner-private Site origin (no credentials, route, query,
+or fragment). Do not commit account-specific origins to this repository.
+On tool preparation, show the returned approval URL in the same chat; opening
+it merely loads the correct owner-scoped panel. Review once and verify active
+session status before requesting bounded cook control. See MCP.md for details.

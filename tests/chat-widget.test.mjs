@@ -30,6 +30,8 @@ const dashboardResult = {
     samples: [sample],
     note: "Sampled readings only.",
     grill_control: "disabled",
+    dashboard_url: "https://example.test/",
+    session_control: "enabled",
 };
 
 async function request(method, params = {}, authenticated = true, env = {}) {
@@ -99,6 +101,7 @@ test("Render tool requires owner and returns connect guidance without leaking to
 
 test("Render tool opens current account inventory and history without starting a live device read", async (t) => {
     const env = {
+        WIFIRE_DASHBOARD_ORIGIN:"https://example.test",
         AUTH_ENCRYPTION_KEY: btoa(
             String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))),
         ),
@@ -146,6 +149,7 @@ test("Render tool opens current account inventory and history without starting a
     assert.equal(r.result.isError, false);
     assert.deepEqual(r.result.structuredContent.samples, [sample]);
     assert.equal(r.result.structuredContent.selected_grill_id, grill.grill_id);
+    assert.equal(r.result.structuredContent.dashboard_url,"https://example.test/");
     assert.equal(calls.length, 1);
     assert.ok(queries.some((q) => q.sql.includes("FROM samples") && q.args[1] === grill.grill_id));
     assert.doesNotMatch(JSON.stringify(r), /fixture-id-token|fixture-refresh/);
@@ -292,6 +296,7 @@ async function fixture({ modes = ["inline", "pip", "fullscreen"], actualMode = "
     await runInNewContext(js, {
         window,
         document,
+        URL,
         setTimeout,
         clearTimeout,
         Date,
@@ -396,4 +401,13 @@ test("Different-frame messages are ignored and failed live read marks prior valu
     await node("refresh").onclick();
     assert.equal(node("chamber").textContent, "225°F");
     assert.match(node("time").textContent, /NOT current/);
+});
+
+
+test("CookIQ widget presents a direct private dashboard link without calling control tools",async()=>{
+    const {document,messages}=await fixture();
+    const link=document.getElementById("dashboard-link");
+    assert.equal(link.hidden,false);
+    assert.equal(link.attributes.href,"https://example.test/");
+    assert.ok(!messages.some(m=>m.method==="tools/call"&&m.params.name.includes("adjustment")));
 });
