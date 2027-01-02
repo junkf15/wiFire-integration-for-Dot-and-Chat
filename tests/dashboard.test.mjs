@@ -106,6 +106,7 @@ test("Browser snapshot without stored connection fails closed, never invents dat
  */
 async function browserFixture({
     configured = true,
+    hash = "", failHistory = false,
     grills = [{ grill_id: "fixture-grill", name: "Fixture grill" }],
     sessionResponse = () => new Response(JSON.stringify({enabled:false,session:null})),
     controlResponse = () => new Response(JSON.stringify({enabled:false,plan:null})),
@@ -166,6 +167,7 @@ async function browserFixture({
             case "/supervised-control":
                 return controlResponse(body);
             case "/history":
+                if(failHistory)return new Response(JSON.stringify({error:"History unavailable"}),{status:500});
                 return new Response(JSON.stringify({ samples: stored }));
             case "/snapshot":
                 if (failSnapshot)
@@ -190,6 +192,7 @@ async function browserFixture({
     }
     await runInNewContext(script, {
         document,
+        location:{hash},
         fetch: mockFetch,
         FormData: FakeFormData,
         confirm: () => true,
@@ -215,7 +218,7 @@ test("Saved connection opens dashboard with historical sample and no automatic l
     assert.match(el("sample-label").textContent, /Most recent stored sample/);
     assert.deepEqual(
         calls.map((call) => call.path),
-        ["/status", "/grills", "/history", "/cook-session", "/supervised-control"],
+        ["/status", "/grills", "/cook-session", "/supervised-control", "/history"],
     );
 });
 
@@ -473,4 +476,19 @@ test("Chat-prepared timed stages appear in exact plan preview and authorize once
     await el("session-arm").onclick();
     assert.deepEqual(calls.filter(c=>c.path==="/cook-session").map(c=>c.body.action),["status","activate"]);
     assert.match(el("session-preview").textContent,/Next eligible checkpoint/);
+});
+
+
+test("Direct CookIQ authorization handoff loads exact pending proposal despite history failure",async()=>{
+    const plan={id:"expected-plan",status:"pending",expires_at:new Date(Date.now()+60000).toISOString(),
+        requested:{kind:"temperature",value:350},baseline:{control_observation:{model:"Ironwood XL"}},result:null};
+    const {document,calls}=await browserFixture({hash:"#control-panel",failHistory:true,
+        controlResponse:()=>new Response(JSON.stringify({enabled:true,plan}))});
+    const el=id=>document.getElementById(id);
+    assert.equal(el("control-panel").open,true);
+    assert.match(el("control-preview").textContent,/temperature → 350/);
+    assert.equal(el("control-approve").disabled,false);
+    assert.match(el("history-label").textContent,/History unavailable/);
+    assert.ok(calls.filter(c=>["/cook-session","/supervised-control"].includes(c.path)).every(c=>c.body.action==="status"));
+    assert.ok(!calls.some(c=>c.path==="/snapshot"));
 });

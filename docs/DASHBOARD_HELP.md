@@ -82,3 +82,15 @@ they do not prove real-device control or a particular phone host.
 Choose **Start normal shutdown cycle** under supervised adjustment. Probe, temperature and switch fields are disabled; review the exact proposal and authorize once while onsite. A native Cool Down or Shutdown indication verifies the command, not that the grill is cool. Keep power connected and check the controller until the native cycle completes.
 
 A timed cook can include optional staged setpoints prepared from the chat recipe. The complete stage schedule and next eligible checkpoint appear in the exact plan preview. One active session allows in-range conversation directions and resume-plan with no additional browser approvals, but does not itself start a cloud schedule. A first confirmed no-post passive timestamp failure defers one checkpoint; repeated failure pauses.
+
+### Accessing authorization directly from CookIQ
+
+The private dashboard is account-wide, not restricted to the originating chat.
+An authenticated tool response provides a browser URL; the approval URL opens
+the correct panel. On opening, the page reads the current saved authorization
+before loading history, so a history failure does not prevent the owner from
+reviewing a valid proposal. The owner must review the exact current plan before
+clicking the authorization button; opening a link never initiates a physical
+write. If the old proposal has expired, prepare a new exact one rather than
+attempting to apply it. The in-chat widget also provides a private dashboard
+link; when host navigation is unavailable, use the URL printed in chat.

@@ -874,8 +874,10 @@ const dashboardOutputSchema = {
         samples: { type: "array", maxItems: 120, items: { type: "object" } },
         note: { type: "string" },
         grill_control: { enum: ["disabled","supervised_trial"] },
+        dashboard_url: { type: ["string","null"] },
+        session_control: { enum: ["enabled","disabled"] },
     },
-    required: ["configured", "grills", "selected_grill_id", "samples", "note", "grill_control"],
+    required: ["configured", "grills", "selected_grill_id", "samples", "note", "grill_control", "dashboard_url", "session_control"],
     additionalProperties: false,
 };
 const tools = [
@@ -948,13 +950,13 @@ const tools = [
     },
     {
         name: "get_grill_adjustment",
-        description: "Read local supervised adjustment status and trial enablement. No grill action; never treat a proposed or acknowledged request as a verified setting.",
+        description: "Read local supervised adjustment status, trial enablement and the approval link when pending. No grill action; never treat a proposed or acknowledged request as a verified setting.",
         inputSchema:{type:"object",properties:{grill_id:{type:"string"}},required:["grill_id"],additionalProperties:false},
         annotations:{readOnlyHint:true},
     },
     {
         name: "prepare_grill_adjustment",
-        description: "Prepare ONE exact supervised temperature, Super Smoke/Keep Warm adjustment, or normal shutdown cycle. Re-reads actual state and creates a five-minute proposal; cannot perform a physical write. Owner must approve exact proposal onsite on private dashboard. No automatic control or ignition.",
+        description: "Prepare ONE exact supervised temperature, Super Smoke/Keep Warm adjustment, or normal shutdown cycle. Re-reads actual state and creates a five-minute proposal; cannot perform a physical write. Owner must approve the exact proposal onsite. Return approval_url: show it as a clickable link immediately, before waiting for approval. Do not call apply until status is approved. No automatic control or ignition.",
         inputSchema:{type:"object",properties:{
             grill_id:{type:"string"},kind:{type:"string",enum:["temperature","super_smoke","keep_warm","shutdown"]},
             value:{type:["number","boolean"],description:"Temperature in 5°F increments (165–500), explicit boolean for switch, or true for native shutdown."},
@@ -984,7 +986,7 @@ const tools = [
     },
     {
         name:"prepare_cook_session",
-        description:"Prepare a finite owner-reviewed cook authorization (no action). Probe mode uses user-confirmed meat probe; timed mode uses owner-approved recipe setpoint, optional timed stages and estimated deadline, no claim of doneness. Owner must activate once on private dashboard. Use only while owner onsite.",
+        description:"Prepare a finite owner-reviewed cook authorization (no action). Probe mode uses user-confirmed meat probe; timed mode uses owner-approved recipe setpoint, optional timed stages and estimated deadline, no claim of doneness. Owner must activate once: show the returned approval_url as a clickable link immediately. Check get_cook_session for active status before directing or stepping. Use only while owner onsite.",
         inputSchema:{type:"object",properties:{
             grill_id:{type:"string"},mode:{type:"string",enum:["probe","timed"]},
             probe_channel:{type:"string"},target_f:{type:"number",description:"Owner-selected food temperature in °F; guidance is advisory."},
@@ -1000,7 +1002,7 @@ const tools = [
     },
     {
         name:"get_cook_session",
-        description:"Read status of the owner's current finite cook authorization. No grill action.",
+        description:"Read status of the owner's current finite cook authorization and approval link when draft. No grill action.",
         inputSchema:{type:"object",properties:{grill_id:{type:"string"}},required:["grill_id"],additionalProperties:false},
         annotations:{readOnlyHint:true},
     },
@@ -1026,7 +1028,7 @@ const tools = [
         name: "open_cook_dashboard",
         title: "Open WiFIRE cook dashboard",
         description:
-            "Render an in-chat WiFIRE dashboard with stored cook samples and read-only refresh controls. Use when the owner asks to open, pin, or view the grill dashboard in this conversation. A compatible host can keep it visible in picture-in-picture; otherwise it stays inline. This render tool never executes a physical change.",
+            "Render an in-chat WiFIRE dashboard with stored cook samples and read-only refresh controls. Use when the owner asks to open, pin, or view the grill dashboard in this conversation. A compatible host can keep it visible in picture-in-picture; otherwise it stays inline. Return dashboard_url for private authorization if the host cannot show controls. Use the separate prepare/apply or cook-session tools for control. This render tool never executes a physical change.",
         inputSchema: {
             type: "object",
             properties: {
@@ -1082,6 +1084,7 @@ async function executeTool(name, args, owner, env) {
                 samples: [],
                 note: "Recorded samples only; select a grill to view history.",
                 grill_control: status.grill_control,
+                session_control: status.session_control,
             };
             if (!status.configured)
                 return {
@@ -1210,6 +1213,40 @@ async function executeTool(name, args, owner, env) {
  * @returns {Promise<Response>} JSON-RPC result/error or notification acknowledgement.
  * Tool errors are MCP content with isError=true; protocol errors use JSON-RPC error codes.
  */
+/**
+ * Resolve the private browser entry point for this deployment. Configuration is
+ * deployment-local, never a user/agent argument or a forwarded header. Only an
+ * HTTPS origin with no credentials, path, query or fragment is accepted.
+ */
+export function dashboardOrigin(configured, requestUrl) {
+    try {
+        const u = new URL(configured || requestUrl);
+        if (u.protocol !== "https:" || u.username || u.password ||
+            (configured && (u.pathname !== "/" || u.search || u.hash)) ||
+            (!configured && !u.hostname.endsWith(".chatgpt.site"))) return null;
+        return u.origin + "/";
+    } catch { return null; }
+}
+
+/**
+ * Attach owner-private navigation, not authority. Pending exact proposals and
+ * draft sessions link to their respective panel. The browser reloads the
+ * owner's current server state; navigation never approves or sends commands.
+ */
+export function withDashboardHandoff(name, result, origin, now = Date.now()) {
+    if (name === "open_cook_dashboard") return { ...result, dashboard_url: origin };
+    const adjustment = ["prepare_grill_adjustment","get_grill_adjustment"].includes(name);
+    const session = ["prepare_cook_session","get_cook_session"].includes(name);
+    if (!adjustment && !session) return result;
+    const pending = result.enabled === true && (adjustment
+        ? result.plan?.status === "pending" && Date.parse(result.plan.expires_at) > now
+        : result.session?.status === "draft" && result.session.spec?.expires_ms > now);
+    return { ...result, dashboard_url: origin, approval_required: !!pending,
+        approval_url: pending && origin ? origin + (adjustment ? "#control-panel" : "#cook-session-panel") : null,
+        next_action: pending ? (origin ? "Open approval_url now, review the exact displayed request, then authorize onsite. Check status before control." : "Private dashboard URL is not configured. Open the owner-private dashboard manually and check status.") :
+            "No pending enabled approval. Check the returned status; do not submit an expired or unresolved request." };
+}
+
 async function mcp(request, env) {
     // Separate malformed JSON from structurally invalid JSON-RPC envelopes.
     let p;
@@ -1283,12 +1320,13 @@ async function mcp(request, env) {
         // Resolve owner from trusted gateway, not the tool argument. Return sanitized errors.
         case "tools/call":
             try {
-                const result = await executeTool(
+                const raw = await executeTool(
                     p.params?.name,
                     p.params?.arguments ?? {},
                     uid(request),
                     env,
                 );
+                const result = withDashboardHandoff(p.params?.name, raw, dashboardOrigin(env.WIFIRE_DASHBOARD_ORIGIN, request.url));
                 return respond({
                     content: [{ type: "text", text: JSON.stringify(result) }],
                     ...(p.params?.name === "open_cook_dashboard"
@@ -1463,7 +1501,7 @@ const page = `<!doctype html>
                     <div class="metric"><span>Super Smoke</span><strong id="smoke-indicator">Unknown</strong></div>
                     <div class="metric"><span>Keep Warm</span><strong id="warm-indicator">Unknown</strong></div>
                 </div>
-                <details open>
+                <details open id="cook-session-panel">
                     <summary>Authorize an entire cook</summary>
                     <p class="muted">Choose your cook settings. Authorizing once allows bounded adjustments while you remain onsite.</p>
                     <label for="session-model">Confirmed model</label>${fieldHelp("model")}<select id="session-model"><option value="">Account model</option><option value="Ironwood XL">Ironwood XL</option></select>
@@ -1489,7 +1527,7 @@ const page = `<!doctype html>
                     <button id="session-step" disabled>Run checkpoint</button>
                     <button id="session-stop" class="secondary" disabled>Stop future adjustments</button>
                 </details>
-                <details>
+                <details id="control-panel">
                     <summary>Supervised grill adjustments</summary>
                     <p class="muted">Experimental single-use controls. No remote ignition or automatic control. Owner must be onsite, confirm native support and exact proposal, and independently verify the result. Trial disabled by default.</p>
                     <label for="control-model">Confirmed native grill model (optional if returned by account)</label>${fieldHelp("model")}
@@ -1802,11 +1840,17 @@ const page = `<!doctype html>
                 }
                 select.value = grills.length === 1 ? grills[0].grill_id : "";
                 byId("connection-state").textContent = "Account connection configured · monitoring; supervised trials disabled unless explicitly enabled";
-                await loadHistory();
+                // Authorization cannot depend on a successful history query.
                 // Refresh local authorization status automatically, without issuing a live or control request.
                 if(select.value){
                     try{await sessionRequest("status");}catch(error){byId("session-error").textContent=error.message;}
                     try{await controlRequest("status");}catch(error){byId("control-error").textContent=error.message;}
+                }
+                try{await loadHistory();}catch(error){byId("history-label").textContent="History unavailable: "+error.message;}
+                // Direct chat links open the requested controls, even if history failed.
+                const panel=globalThis.location?.hash?.slice(1);
+                if(["control-panel","cook-session-panel"].includes(panel)){
+                    const target=byId(panel);target.open=true;target.scrollIntoView?.({block:"start"});
                 }
             }
 
@@ -1874,7 +1918,7 @@ const page = `<!doctype html>
                 cookSession=r.session;
                 if(prior!==cookSession?.id){
                     sessionEdited=false;
-                    if(cookSession?.spec)loadSessionFields(cookSession.spec);
+                    if(cookSession?.spec){loadSessionFields(cookSession.spec);defaultedMode=true;}
                 }
                 const s=cookSession?.spec;
                 byId("session-preview").textContent=(sessionEnabled?"Cook control enabled. ":"Cook control disabled. ")+

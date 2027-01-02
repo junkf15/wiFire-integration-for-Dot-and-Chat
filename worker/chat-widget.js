@@ -67,6 +67,7 @@ ${HELP_CSS}
 <body>
     <div class="top"><h2>WiFIRE cook monitor</h2><span class="badge">MONITOR / PROPOSALS</span></div>
     <p id="state" class="muted" role="status" aria-live="polite">Connecting to the chat host…</p>
+    <p><a id="dashboard-link" target="_blank" rel="noopener noreferrer" hidden>Open private cook controls</a></p>
     <div id="connected" hidden>
         <label for="grill">Grill</label>${fieldHelp("grill")} <select id="grill"></select>
         <div class="controls">
@@ -99,6 +100,7 @@ ${HELP_CSS}
             <button id="control-prepare">Prepare proposal</button><button id="control-status">Check proposal status</button>
             <p id="control-info" class="muted">Owner approval takes place on the private dashboard.</p>
             <p id="control-error" class="action-error" role="alert"></p>
+            <p><a id="approval-link" target="_blank" rel="noopener noreferrer" hidden>Review and authorize exact proposal</a></p>
         </details>
         <h3>Temperature history &amp; finish forecast</h3>
         <label for="history-end">History ending (local time)</label>${fieldHelp("historyEnd")}
@@ -291,8 +293,20 @@ ${HELP_CSS}
         sizeChanged();
     }
 
+    /** Expose server-supplied private navigation; a click never executes a grill command. */
+    function showLink(id, url) {
+        const link=byId(id);
+        // Reject non-HTTPS, credentials, and unexpected paths before exposing it.
+        try {
+            const parsed=new URL(url);
+            if(parsed.protocol!=="https:"||parsed.username||parsed.password||parsed.pathname!=="/"||parsed.search)throw Error("Invalid dashboard URL");
+            link.setAttribute("href",parsed.href);link.hidden=false;
+        }catch{link.hidden=true;link.setAttribute("href","");}
+    }
+
     /** Render the tool result from this invocation. Restore only a valid selection. */
     function openDashboard(data) {
+        showLink("dashboard-link",data.dashboard_url);
         byId("connected").hidden = !data.configured;
         if (!data.configured) {
             byId("state").textContent = "Connection not configured. Connect your Traeger account on your private WiFIRE setup page, then invoke this dashboard again.";
@@ -412,6 +426,7 @@ ${HELP_CSS}
             // Keep Warm OFF infers the resume temperature from server history.
         }
         const r=await serverTool(prepare?"prepare_grill_adjustment":"get_grill_adjustment",args);
+        showLink("approval-link",r.approval_url);
         byId("control-info").textContent=(r.enabled?"Trial enabled":"Trial disabled")+" · "+(r.plan?r.plan.status+": "+r.plan.requested.kind+" → "+r.plan.requested.value:r.note??"No pending proposal.")+" Review on your private dashboard.";
         if(!r.enabled)byId("control-error").textContent="Trial runtime disabled. Ask the integration owner to enable a specific onsite trial; preparing a proposal alone cannot authorize a physical write.";
     }

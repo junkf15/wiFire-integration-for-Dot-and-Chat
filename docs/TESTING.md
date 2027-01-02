@@ -136,3 +136,12 @@ refusals, non-JSON sign-in responses, disabled runtime, single-click authorizati
 local error alerts, and keyboard/touch disclosure markup for every editable field.
 Session fixtures cover individual input and live-state refusals with zero writes, and explicitly accept owner-selected targets outside the old recipe limits. The browser fills saved plans, checks status before recovery, and verifies a prepared draft matches every requested field before activating.
 The actual iOS host and autonomous hardware remain separate acceptance gates.
+
+### CookIQ handoff regression
+
+The handoff fixtures check authenticated dashboard links, enabled/expired plan
+states, invalid origins, visible widget link, and direct panel navigation with
+history unavailable. All are synthetic tests; no grill request is sent by
+opening the URL. Actual acceptance requires confirming project chat returns
+the link, owner opens the correct panel, and a separately requested onsite
+write receives independent native readback.

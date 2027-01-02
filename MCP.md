@@ -429,3 +429,21 @@ Prepare `{"grill_id":"example-grill","kind":"shutdown","value":true,"confirmed_m
 
 The assistant prepares `prepare_cook_session` from the conversation, using confirmed probe only when supplied; otherwise timed mode and owner-approved base setpoint, plus optional `timed_stages` (up to eight timestamp/setpoint pairs). The owner reviews exact staged preview and activates once on the private dashboard; no automated actuation before that confirmation. The agent may run a bounded checkpoint immediately and arrange an actual finite 15-minute schedule only while the specific session is active and the owner remains onsite. `next_checkpoint_at` reflects earliest valid check, not a running schedule. Keep at least 10 minutes between checkpoints; pause when the 40-minute gap is exceeded.
 `set_cook_direction` supports a persistent temperature or smoke preference and `kind:"resume_plan",value:true` to restore the approved plan. Directions never extend the cook deadline or grant new capabilities. No blind retries; a documented no-command preflight read failure can defer once, then pause. End at target/deadline; shutdown requires separate exact owner approval. [Full acceptance procedure](docs/COOK_SESSION.md).
+
+## CookIQ and other project chats: one authorization handoff
+
+Select the installed WiFIRE Cook Monitor app in the project chat. For control,
+use the typed prepare/status/apply tools or the finite-session tools rather
+than treating the read-only widget as permission. The render tool returns
+`dashboard_url` and `session_control`. Prepare and status responses include
+`dashboard_url`, `approval_required`, `approval_url`, and `next_action`.
+Show the exact action or cook plan and its returned approval URL as a clickable
+link immediately, not merely as a direction to find a different app.
+The private browser opens the appropriate panel and loads the current
+owner-scoped plan even when history is unavailable. The URL is navigation only;
+it does not authorize anything. If the URL is unavailable or a proposal has
+expired, do not pretend approval or issue a command. Recheck the status after
+the owner authorizes; an active finite session supports subsequent instructions
+and bounded scheduled checkpoints without reauthorization. Never bypass native
+model limits, expiry, write verification, or owner identity. If the host
+does not render the app, give the direct link returned in tool text instead.
